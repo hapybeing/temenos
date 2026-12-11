@@ -29,6 +29,7 @@ export class UIController {
     this.bindControls();
     this.initMagneticCursor();
     this.syncRealm(0);
+    this.syncAutoFlyUI();
   }
 
   private buildOdysseySpine(): void {
@@ -52,7 +53,7 @@ export class UIController {
   }
 
   private syncAutoFlyUI(): void {
-    this.btnTour.textContent = this.scene.autoFly ? 'Auto-Fly: On' : 'Auto-Fly: Off';
+    this.btnTour.textContent = this.scene.autoFly ? 'Auto-Drift: On' : 'Auto-Drift: Off';
     this.btnTour.classList.toggle('active', this.scene.autoFly);
   }
 
@@ -66,7 +67,7 @@ export class UIController {
         this.audio.setEnabled(true);
         this.btnSound.textContent = 'Sound: On';
         this.btnSound.classList.add('active');
-        this.audio.playChordBurst(this.scene.activeRealm);
+        this.scene.triggerShockwave(0, 0);
       }
     };
     document.getElementById('btn-enter-sound')?.addEventListener('click', () => enter(true));
@@ -111,11 +112,11 @@ export class UIController {
         this.scene.autoFly = false;
         this.syncAutoFlyUI();
         this.scene.flyToRealm(parseInt(e.key, 10) - 1, true);
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') {
         this.scene.autoFly = false;
         this.syncAutoFlyUI();
         this.scene.flyToRealm(this.scene.activeRealm + 1, true);
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
         this.scene.autoFly = false;
         this.syncAutoFlyUI();
         this.scene.flyToRealm(this.scene.activeRealm - 1, true);
@@ -134,7 +135,7 @@ export class UIController {
     const r = REALMS[idx];
     document.documentElement.style.setProperty('--accent', r.accentHex);
     document.documentElement.style.setProperty('--accent-glow', r.accentHex + '55');
-    (document.getElementById('placard-kicker') as HTMLElement).textContent = r.kicker.replace('REALM', 'SANCTUARY');
+    (document.getElementById('placard-kicker') as HTMLElement).textContent = r.kicker.replace('REALM', 'ACT');
     (document.getElementById('placard-greek') as HTMLElement).textContent = r.greek;
     (document.getElementById('placard-title') as HTMLElement).textContent = r.title;
     (document.getElementById('placard-desc') as HTMLElement).textContent = r.desc;
@@ -148,7 +149,7 @@ export class UIController {
   }
 
   public syncMode(_pantheon: boolean): void {
-    // Unified continuous 3D Odyssey world
+    // Unified living sanctuary experience
   }
 
   public syncTelemetry(s: TelemetrySnapshot): void {
@@ -162,8 +163,7 @@ export class UIController {
     this.spineFill.style.height = `${Math.max(2, pct)}%`;
     this.spineDepth.textContent = `${String(pct).padStart(2, '0')}%`;
 
-    // Breathe editorial typography softly based on 3D proximity to sanctuary
-    const op = 0.35 + s.realmProximity * 0.65;
+    const op = 0.42 + s.realmProximity * 0.58;
     this.placard.style.opacity = op.toFixed(2);
     this.syncAutoFlyUI();
   }
@@ -188,8 +188,8 @@ export class UIController {
     });
 
     const tick = () => {
-      rx += (tx - rx) * 0.16;
-      ry += (ty - ry) * 0.16;
+      rx += (tx - rx) * 0.18;
+      ry += (ty - ry) * 0.18;
       ring.style.left = `${rx}px`;
       ring.style.top = `${ry}px`;
       requestAnimationFrame(tick);

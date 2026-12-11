@@ -1,264 +1,259 @@
-// Studio-grade custom GLSL shaders for TEMENOS III — Continuous 3D Mythic Odyssey:
-// 1. 3D Sculpted Relief Portal Monolith (depth-displaced architectural fresco + HDR bloom)
-// 2. Blazing 3D Solar Corona Plasma Sphere (Helios Sanctuary)
-// 3. Living Translucent Water Caustics & Gerstner Ripples (over THREE.Reflector mirror sea)
-// 4. Molten Copper-Gold Volcanic Magma Rift (Hephaestus Forge)
-// 5. Volumetric Fresnel-Faded God Ray Light Shafts
-// 6. Volumetric Drifting Olympian Cloud Banks (Nike & Olympus)
-// 7. Ariadne's Golden Thread (Flowing 3D Spline Energy Ribbons)
-// 8. Aurora Nebula & Hipparchan Constellation Sky Dome
-// 9. Patinated Corinthian Bronze & Pentelic Marble (Rust aCurvature + exponential fog)
-// 10. Luminous Bokeh Rust Curl-Noise Particles & Filmic Post-FX Pass
+// Custom GLSL shaders for TEMENOS V — The Living Temple of the Cosmos:
+// 1. Single-Pass Physical Obsidian-Aegean Mirror Sea (wave normals, Fresnel sky/eclipse reflection, interactive shockwave ripples, Act II caustics, Act III magma)
+// 2. Cosmic Atmospheric Sky Dome (continuous 5-Act sky gradient, aurora veil, Hipparchan starfield)
+// 3. Total Solar Eclipse & Blazing HDR Corona Disc (Act I golden sun -> Act V Total Solar Eclipse)
+// 4. Volumetric Fresnel-Faded God Ray Light Shafts
+// 5. Delphic Tripod Volumetric Flames
+// 6. Luminous Bokeh Rust Curl-Noise Particles
+// 7. Disciplined Cinema Filmic Post-FX Pass
 
-export const MONOLITH_VERT = /* glsl */ `
-  uniform sampler2D uDepth;
+export const AEGEAN_SEA_VERT = /* glsl */ `
   uniform float uTime;
-  uniform float uAwaken;
+  uniform float uStorm;
+  uniform float uWavePulse;
+  uniform vec2 uShockOrigin;
+  uniform float uShockTime;
+  varying vec3 vWorldPos;
   varying vec2 vUv;
-  varying float vDepth;
-  varying vec3 vWorldPos;
-  varying vec3 vNormal;
-
-  void main() {
-    vUv = uv;
-    float depth = texture2D(uDepth, uv).r;
-    vDepth = depth;
-
-    vec3 pos = position;
-    // True 3D sculptural relief displacement projecting out of the monolith arch
-    pos.z += (depth - 0.35) * 1.65;
-    float d = length(uv - 0.5);
-    pos.z += sin(d * 14.0 - uTime * 4.8) * 0.12 * uAwaken;
-
-    vec4 wp = modelMatrix * vec4(pos, 1.0);
-    vWorldPos = wp.xyz;
-    vNormal = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-export const MONOLITH_FRAG = /* glsl */ `
-  precision highp float;
-  uniform sampler2D uMap;
-  uniform float uTime;
-  uniform float uAwaken;
-  uniform float uMode;
-  uniform vec2 uMouse;
-  uniform vec3 uPrimary;
-  uniform vec3 uSecondary;
-  uniform vec3 uFogColor;
-  uniform float uFogDensity;
-  varying vec2 vUv;
-  varying float vDepth;
-  varying vec3 vWorldPos;
-  varying vec3 vNormal;
-
-  vec2 animateUv(vec2 uv, float mode) {
-    float edge = smoothstep(0.0, 0.10, uv.x) * smoothstep(1.0, 0.90, uv.x)
-               * smoothstep(0.0, 0.10, uv.y) * smoothstep(1.0, 0.90, uv.y);
-    if (mode < 0.5) {
-      float sea = smoothstep(0.42, 0.0, uv.y);
-      uv.x += sin(uv.y * 28.0 + uTime * 2.1) * 0.0026 * sea * edge;
-    } else if (mode < 1.5) {
-      uv.x += sin(uv.y * 18.0 + uTime * 1.8) * 0.0040 * edge;
-      uv.y += cos(uv.x * 15.0 + uTime * 1.4) * 0.0030 * edge;
-    } else if (mode < 2.5) {
-      float heat = smoothstep(0.65, 0.0, uv.y);
-      uv.x += sin(uv.y * 38.0 - uTime * 4.2) * 0.0034 * heat * edge;
-    } else if (mode < 3.5) {
-      uv.x += sin(uv.y * 12.0 + uTime * 1.4) * 0.0022 * edge;
-    } else {
-      float river = smoothstep(0.45, 0.0, uv.y);
-      uv.x += sin(uv.y * 34.0 - uTime * 2.0) * 0.0042 * river * edge;
-    }
-    return uv;
-  }
-
-  void main() {
-    vec2 parOff = uMouse * (vDepth - 0.45) * 0.018;
-    vec2 uv = clamp(animateUv(vUv + parOff, uMode), 0.004, 0.996);
-
-    vec3 col = texture2D(uMap, uv).rgb;
-    float luma = dot(col, vec3(0.299, 0.587, 0.114));
-
-    // Selective HDR highlight lift so UnrealBloom catches suns, caustics, magma & stars
-    float hdr = smoothstep(0.62, 1.0, luma);
-    col += col * hdr * (0.45 + uAwaken * 0.85);
-
-    // Gilded bronze border frame that blooms cleanly
-    float bx = smoothstep(0.472, 0.498, abs(vUv.x - 0.5));
-    float by = smoothstep(0.468, 0.498, abs(vUv.y - 0.5));
-    float border = max(bx, by);
-    vec3 rimCol = mix(uPrimary, vec3(1.0, 0.93, 0.72), 0.48) * (1.45 + uAwaken * 1.0);
-    col = mix(col, rimCol, border * 0.92);
-
-    // Subtle grazing Fresnel glow
-    vec3 V = normalize(cameraPosition - vWorldPos);
-    float fres = pow(1.0 - abs(dot(normalize(vNormal), V)), 2.8);
-    col += mix(uPrimary, uSecondary, 0.5) * fres * (0.35 + uAwaken * 0.65);
-
-    // Exponential atmospheric depth fog
-    float dist = length(cameraPosition - vWorldPos);
-    float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-    col = mix(col, uFogColor, clamp(fogFactor, 0.0, 0.92));
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
-export const SOLAR_CORONA_VERT = /* glsl */ `
-  uniform float uTime;
-  uniform float uAwaken;
-  varying vec3 vNormal;
-  varying vec3 vWorldPos;
-  varying vec3 vLocal;
-
-  void main() {
-    vLocal = position;
-    vec3 p = position;
-    float pulse = sin(p.x * 3.8 + uTime * 2.4) * cos(p.y * 4.2 - uTime * 2.1) * sin(p.z * 3.6 + uTime * 1.9);
-    p += normal * pulse * (0.08 + uAwaken * 0.22);
-    vec4 wp = modelMatrix * vec4(p, 1.0);
-    vWorldPos = wp.xyz;
-    vNormal = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-export const SOLAR_CORONA_FRAG = /* glsl */ `
-  precision highp float;
-  uniform float uTime;
-  uniform float uAwaken;
-  varying vec3 vNormal;
-  varying vec3 vWorldPos;
-  varying vec3 vLocal;
-
-  float noise3(vec3 p) {
-    return sin(p.x * 2.1 + uTime * 1.4) * cos(p.y * 2.3 - uTime * 1.1) * sin(p.z * 2.5 + uTime * 1.3);
-  }
-
-  void main() {
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(cameraPosition - vWorldPos);
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.1);
-
-    float turb = noise3(vLocal * 1.6) * 0.5 + 0.5;
-    float turb2 = noise3(vLocal * 3.8 + vec3(uTime * 0.5)) * 0.5 + 0.5;
-    float plasma = mix(turb, turb2, 0.45);
-
-    vec3 deepAmber = vec3(1.0, 0.34, 0.06);
-    vec3 moltenGold = vec3(1.18, 0.78, 0.22);
-    vec3 whiteCore = vec3(1.55, 1.42, 1.05);
-
-    vec3 col = mix(deepAmber, moltenGold, plasma);
-    col = mix(col, whiteCore, smoothstep(0.45, 0.95, plasma * 0.7 + fres * 0.6));
-    col += vec3(1.3, 0.7, 0.25) * fres * (0.9 + uAwaken * 1.4);
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
-export const WATER_CAUSTICS_VERT = /* glsl */ `
-  uniform float uTime;
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
+  varying float vShockRing;
 
   void main() {
     vUv = uv;
     vec4 wp = modelMatrix * vec4(position, 1.0);
-    // Gentle living swell across the obsidian-Aegean mirror sea
-    float swell = sin(wp.x * 0.22 + uTime * 1.1) * cos(wp.z * 0.18 - uTime * 0.9) * 0.08;
-    wp.y += swell;
+
+    float dist = length(wp.xz);
+    // Multi-wave living Aegean swell (calmer near center sanctuary, deeper out at sea)
+    float calmMask = smoothstep(8.0, 26.0, dist);
+    float amp = mix(0.06, 0.34, uStorm) * calmMask;
+    float w1 = sin(wp.x * 0.16 + uTime * 1.15) * cos(wp.z * 0.13 - uTime * 0.92);
+    float w2 = sin((wp.x * 0.29 - wp.z * 0.24) + uTime * 1.65) * 0.5;
+    wp.y += (w1 + w2) * amp;
+
+    // Expanding interactive 3D shockwave ripple from click / Space surge
+    float dShock = length(wp.xz - uShockOrigin);
+    float ringPos = uShockTime * 28.0;
+    float ring = exp(-pow((dShock - ringPos) * 0.28, 2.0)) * exp(-uShockTime * 0.85);
+    wp.y += sin((dShock - ringPos) * 1.8) * ring * 0.55;
+    vShockRing = ring;
+
     vWorldPos = wp.xyz;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
-export const WATER_CAUSTICS_FRAG = /* glsl */ `
+export const AEGEAN_SEA_FRAG = /* glsl */ `
   precision highp float;
   uniform float uTime;
   uniform float uAwaken;
-  uniform vec3 uPrimary;
-  uniform vec3 uSecondary;
+  uniform float uStorm;
+  uniform float uCausticMix;
+  uniform float uMagmaMix;
+  uniform vec3 uWaterDeep;
+  uniform vec3 uWaterShallow;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uAccent;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
-  varying vec2 vUv;
   varying vec3 vWorldPos;
+  varying vec2 vUv;
+  varying float vShockRing;
+
+  // Crisp procedural wave normal via analytical multi-frequency gradient
+  vec3 computeWaveNormal(vec2 p, float t, float storm) {
+    float s = mix(0.055, 0.14, storm);
+    float dx = 0.0;
+    float dz = 0.0;
+    dx += cos(p.x * 0.38 + t * 1.2 + p.y * 0.14) * 0.38 * s;
+    dz += -sin(p.y * 0.34 - t * 1.05 + p.x * 0.18) * 0.34 * s;
+    dx += cos(p.x * 0.92 - p.y * 0.65 + t * 1.9) * 0.45 * s * 0.55;
+    dz += -sin(p.x * 0.92 - p.y * 0.65 + t * 1.9) * 0.35 * s * 0.55;
+    dx += cos(p.x * 2.1 + p.y * 1.8 - t * 2.7) * 0.25 * s;
+    dz += sin(p.x * 1.9 - p.y * 2.3 + t * 2.4) * 0.25 * s;
+    return normalize(vec3(-dx, 1.0, -dz));
+  }
 
   float causticPattern(vec2 p, float t) {
     vec2 i = p;
     float c = 0.0;
-    float inten = 0.04;
+    float inten = 0.045;
     for (int n = 0; n < 3; n++) {
-      float time = t * (1.0 - (2.5 / float(n + 1)));
+      float time = t * (1.0 - (2.4 / float(n + 1)));
       i = p + vec2(cos(time - i.x) + sin(time + i.y), sin(time - i.y) + cos(time + i.x));
       c += 1.0 / length(vec2(p.x / (sin(i.x + time) / inten), p.y / (cos(i.y + time) / inten)));
     }
     c /= 3.0;
-    c = 1.17 - pow(c, 1.4);
-    return clamp(pow(abs(c), 7.0), 0.0, 1.0);
+    c = 1.16 - pow(c, 1.38);
+    return clamp(pow(abs(c), 6.5), 0.0, 1.0);
   }
 
   void main() {
-    vec2 p = vWorldPos.xz * 0.16;
-    float c = causticPattern(p, uTime * 0.48);
-
-    // Subtle concentric ripples around sanctuary centers
-    float rRipple = sin(length(vWorldPos.xz - vec2(0.0, -62.0)) * 1.6 - uTime * 2.2) * 0.5 + 0.5;
-    float caust = c * (0.55 + 0.45 * rRipple);
-
+    vec2 p = vWorldPos.xz;
+    vec3 N = computeWaveNormal(p, uTime, uStorm);
     vec3 V = normalize(cameraPosition - vWorldPos);
-    float fres = pow(1.0 - max(V.y, 0.02), 3.0);
+    vec3 L = normalize(uSunDir);
 
-    vec3 baseTint = mix(vec3(0.01, 0.02, 0.04), uSecondary * 0.25, 0.45);
-    vec3 col = baseTint + mix(uPrimary, uSecondary, 0.5) * caust * (0.85 + uAwaken * 0.9);
-    col += uPrimary * fres * 0.35;
+    // Physical Schlick Fresnel
+    float NoV = max(dot(N, V), 0.02);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 4.2);
 
-    float dist = length(cameraPosition - vWorldPos);
-    float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-    col = mix(col, uFogColor, clamp(fogFactor, 0.0, 0.96));
+    // Base water body color
+    float distFromCenter = length(p);
+    vec3 baseWater = mix(uWaterShallow, uWaterDeep, smoothstep(10.0, 75.0, distFromCenter));
 
-    // Semi-transparent so real THREE.Reflector mirror shines cleanly right through!
-    float alpha = clamp(0.28 + caust * 0.48 + fres * 0.26 + fogFactor * 0.55, 0.24, 0.92);
-    gl_FragColor = vec4(col, alpha);
+    // Sky & horizon reflection
+    vec3 R = reflect(-V, N);
+    vec3 skyRefl = mix(uSkyHorizon, uFogColor * 1.35, smoothstep(0.0, 0.45, max(R.y, 0.0)));
+    vec3 col = mix(baseWater, skyRefl, fresnel * 0.88);
+
+    // Shimmering solar / eclipse glitter path across the waves
+    vec3 H = normalize(L + V);
+    float specBroad = pow(max(dot(N, H), 0.0), 42.0);
+    float specSharp = pow(max(dot(N, H), 0.0), 320.0);
+    col += uSunColor * (specBroad * 0.45 + specSharp * 2.4) * (0.85 + uAwaken * 0.7);
+
+    // Act II: Bioluminescent Aegean caustics pulsing around the temple
+    if (uCausticMix > 0.01) {
+      float c = causticPattern(p * 0.14, uTime * 0.55);
+      float nearTemple = smoothstep(55.0, 8.0, distFromCenter);
+      col += vec3(0.18, 0.96, 0.92) * c * nearTemple * uCausticMix * 1.35;
+    }
+
+    // Act III: Molten copper-gold volcanic magma veins glowing through the sea floor
+    if (uMagmaMix > 0.01) {
+      vec2 mp = p * 0.15;
+      float v1 = sin(mp.x * 2.3 + uTime * 0.65) * cos(mp.y * 2.1 - uTime * 0.52);
+      float v2 = sin((mp.x - mp.y) * 3.4 - uTime * 0.88);
+      float veins = smoothstep(0.55, 0.96, abs(v1 + v2) * 0.65);
+      float nearForge = smoothstep(70.0, 10.0, distFromCenter);
+      vec3 lava = mix(vec3(1.1, 0.25, 0.04), vec3(1.8, 1.05, 0.32), veins);
+      col = mix(col, col * 0.35 + lava * 1.5, veins * nearForge * uMagmaMix);
+    }
+
+    // Interactive expanding shockwave luminescence
+    col += uAccent * vShockRing * (1.8 + uAwaken * 1.4);
+
+    // Seamless exponential horizon fog blending directly into the sky dome
+    float camDist = length(cameraPosition - vWorldPos);
+    float fogFactor = 1.0 - exp(-pow(camDist * uFogDensity, 2.0));
+    col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+    gl_FragColor = vec4(col, 1.0);
   }
 `;
 
-export const MAGMA_RIFT_VERT = /* glsl */ `
+export const SKY_VERT = /* glsl */ `
+  varying vec3 vDir;
+  void main() {
+    vDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const SKY_FRAG = /* glsl */ `
+  precision highp float;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyMid;
+  uniform vec3 uSkyLow;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uPrimary;
+  uniform vec3 uSecondary;
   uniform float uTime;
+  uniform float uAwaken;
+  uniform float uStars;
+  varying vec3 vDir;
+
+  float shash(vec3 p) {
+    p = fract(p * vec3(443.897, 441.423, 437.195));
+    p += dot(p, p.yzx + 19.19);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  void main() {
+    vec3 d = normalize(vDir);
+    float h = clamp(d.y, 0.0, 1.0);
+
+    // Seamless atmospheric horizon-to-zenith gradient
+    vec3 col = mix(uSkyLow, uSkyMid, smoothstep(0.0, 0.26, h));
+    col = mix(col, uSkyTop, smoothstep(0.22, 0.85, h));
+
+    // Warm Mie atmospheric glow around the Sun / Eclipse axis
+    vec3 sunD = normalize(uSunDir);
+    float sunDot = max(dot(d, sunD), 0.0);
+    col += uSunColor * pow(sunDot, 7.0) * (0.42 + uAwaken * 0.35);
+    col += uSunColor * pow(sunDot, 48.0) * (0.55 + uAwaken * 0.65);
+
+    // Subtle sweeping celestial aurora ribbons
+    float rib1 = sin(d.x * 4.5 + d.z * 3.0 + uTime * 0.22) * cos(d.y * 6.5 - uTime * 0.16);
+    float rib2 = sin(d.z * 5.5 - d.x * 3.8 - uTime * 0.18);
+    float aurora = smoothstep(0.18, 0.88, rib1 * 0.5 + 0.5) * smoothstep(0.04, 0.65, d.y);
+    col += mix(uPrimary, uSecondary, rib2 * 0.5 + 0.5) * aurora * (0.16 + uAwaken * 0.32 + uStars * 0.22);
+
+    // Crisp Hipparchan starfield (fades in strongly in twilight & Elysium)
+    if (d.y > 0.0 && uStars > 0.02) {
+      vec3 cell = floor(d * 210.0);
+      float s = shash(cell);
+      if (s > 0.992) {
+        float tw = 0.62 + 0.38 * sin(uTime * 2.6 + s * 900.0);
+        float br = smoothstep(0.992, 0.9996, s) * tw * smoothstep(0.02, 0.24, d.y);
+        col += mix(vec3(1.0, 0.95, 0.82), uPrimary, 0.32) * br * 2.4 * uStars;
+      }
+    }
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+export const ECLIPSE_CORONA_VERT = /* glsl */ `
   varying vec2 vUv;
-  varying vec3 vWorldPos;
   void main() {
     vUv = uv;
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    wp.y += sin(wp.x * 0.4 + uTime * 1.5) * cos(wp.z * 0.4 - uTime * 1.2) * 0.14;
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
-export const MAGMA_RIFT_FRAG = /* glsl */ `
+export const ECLIPSE_CORONA_FRAG = /* glsl */ `
   precision highp float;
   uniform float uTime;
   uniform float uAwaken;
+  uniform float uEclipse; // 0.0 = blazing golden Helios sun, 1.0 = Total Solar Eclipse!
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
   varying vec2 vUv;
-  varying vec3 vWorldPos;
 
   void main() {
-    vec2 c = vUv - 0.5;
-    float r = length(c) * 2.0;
-    float mask = smoothstep(1.0, 0.28, r);
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
 
-    vec2 p = vWorldPos.xz * 0.32;
-    float v1 = sin(p.x * 2.1 + uTime * 0.9) * cos(p.y * 2.3 - uTime * 0.7);
-    float v2 = sin((p.x - p.y) * 3.1 - uTime * 1.4);
-    float veins = smoothstep(0.18, 0.88, abs(v1 + v2) * 0.55);
+    float ang = atan(p.y, p.x);
+    // Animated solar corona streamers
+    float rays = 0.68
+      + 0.20 * sin(ang * 7.0 + uTime * 0.8)
+      + 0.14 * cos(ang * 13.0 - uTime * 1.2)
+      + 0.08 * sin(ang * 23.0 + uTime * 1.9);
 
-    vec3 crust = vec3(0.06, 0.02, 0.02);
-    vec3 lava = mix(vec3(1.0, 0.24, 0.04), vec3(1.55, 0.95, 0.28), veins);
-    vec3 col = mix(crust, lava, veins * (0.85 + uAwaken * 0.65));
+    float discR = 0.31;
+    // Blazing rim right outside the lunar disc
+    float coronaRing = exp(-abs(r - discR) * (15.0 - uAwaken * 4.0)) * rays;
+    float outerHalo = pow(max(0.0, 1.0 - r), 3.2) * (0.55 + 0.45 * rays);
 
-    gl_FragColor = vec4(col, mask * 0.92);
+    // Inner core: bright solar photosphere when uEclipse=0, pitch-black moon silhouette when uEclipse=1!
+    float innerMask = smoothstep(discR + 0.015, discR - 0.015, r);
+    vec3 sunCore = mix(uColorA * 1.65, vec3(0.01, 0.01, 0.025), uEclipse);
+
+    vec3 coronaCol = mix(uColorB, uColorA, smoothstep(0.65, 0.30, r)) * (1.7 + uAwaken * 1.4);
+    vec3 col = coronaCol * (coronaRing * 1.45 + outerHalo * 0.65);
+    col = mix(col, sunCore, innerMask);
+
+    // Diamond-ring flare on upper-right limb during eclipse
+    float flare = exp(-length(p - vec2(0.22, 0.22)) * 9.5) * uEclipse * (1.2 + uAwaken * 1.5);
+    col += vec3(1.9, 1.65, 1.25) * flare;
+
+    float alpha = clamp(innerMask * mix(1.0, 0.98, uEclipse) + coronaRing * 0.95 + outerHalo * 0.72 + flare, 0.0, 1.0);
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -286,176 +281,43 @@ export const GOD_RAY_FRAG = /* glsl */ `
 
   void main() {
     vec3 V = normalize(cameraPosition - vWorldPos);
-    // Soften silhouette edges so light shaft feels volumetric, never like a hard cone
-    float edgeSoft = pow(abs(dot(normalize(vNormal), V)), 1.65);
-    float vertFade = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
-    float dust = 0.72 + 0.28 * sin(vUv.x * 16.0 + uTime * 0.6) * cos(vUv.y * 8.0 - uTime * 0.8);
-
-    float alpha = edgeSoft * vertFade * dust * (0.16 + uAwaken * 0.18);
-    gl_FragColor = vec4(uColor * (1.25 + uAwaken * 0.85), alpha);
+    float edgeSoft = pow(abs(dot(normalize(vNormal), V)), 1.85);
+    float vertFade = smoothstep(0.0, 0.32, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
+    float dust = 0.74 + 0.26 * sin(vUv.x * 14.0 + uTime * 0.55) * cos(vUv.y * 7.0 - uTime * 0.75);
+    float alpha = edgeSoft * vertFade * dust * (0.12 + uAwaken * 0.16);
+    gl_FragColor = vec4(uColor * (1.15 + uAwaken * 0.75), alpha);
   }
 `;
 
-export const CLOUD_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-export const CLOUD_FRAG = /* glsl */ `
-  precision highp float;
+export const FLAME_VERT = /* glsl */ `
   uniform float uTime;
-  uniform float uAwaken;
-  uniform vec3 uColorA;
-  uniform vec3 uColorB;
   uniform float uSeed;
   varying vec2 vUv;
-
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float d = length(p);
-    float n1 = sin(p.x * 3.4 + uSeed + uTime * 0.25) * cos(p.y * 3.1 - uSeed);
-    float n2 = cos(p.x * 6.2 - p.y * 5.1 + uTime * 0.35) * 0.5;
-    float billow = smoothstep(1.0, 0.12, d + (n1 + n2) * 0.16);
-
-    vec3 col = mix(uColorB, uColorA, smoothstep(-0.6, 0.8, p.y + n1 * 0.3));
-    col += vec3(1.0, 0.9, 0.78) * smoothstep(0.2, 0.9, p.y) * (0.28 + uAwaken * 0.35);
-
-    gl_FragColor = vec4(col, billow * 0.38);
-  }
-`;
-
-export const RIBBON_VERT = /* glsl */ `
-  varying vec2 vUv;
   void main() {
     vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec3 p = position;
+    float sway = sin(uTime * 6.5 + uSeed + p.y * 5.0) * 0.09 * uv.y;
+    p.x += sway;
+    p.z += cos(uTime * 5.2 + uSeed + p.y * 4.0) * 0.07 * uv.y;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;
 
-export const RIBBON_FRAG = /* glsl */ `
+export const FLAME_FRAG = /* glsl */ `
   precision highp float;
   uniform float uTime;
+  uniform float uSeed;
   uniform float uAwaken;
-  uniform vec3 uPrimary;
-  uniform vec3 uSecondary;
   varying vec2 vUv;
-
   void main() {
-    float flow = fract(vUv.x * 8.0 - uTime * (0.28 + uAwaken * 0.55));
-    float pulse = exp(-pow((flow - 0.5) * 8.0, 2.0));
-    float base = 0.22 + pulse * 1.45;
-    vec3 col = mix(uSecondary, uPrimary, pulse) * (1.2 + uAwaken * 0.9);
-    float endFade = smoothstep(0.0, 0.04, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
-    gl_FragColor = vec4(col * base, (0.25 + pulse * 0.7) * endFade);
-  }
-`;
-
-export const SKY_VERT = /* glsl */ `
-  varying vec3 vDir;
-  void main() {
-    vDir = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-export const SKY_FRAG = /* glsl */ `
-  precision highp float;
-  uniform vec3 uSkyTop;
-  uniform vec3 uSkyMid;
-  uniform vec3 uSkyLow;
-  uniform vec3 uPrimary;
-  uniform vec3 uSecondary;
-  uniform float uTime;
-  uniform float uAwaken;
-  varying vec3 vDir;
-
-  float shash(vec3 p) {
-    p = fract(p * vec3(443.897, 441.423, 437.195));
-    p += dot(p, p.yzx + 19.19);
-    return fract((p.x + p.y) * p.z);
-  }
-
-  void main() {
-    vec3 d = normalize(vDir);
-    float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col = mix(uSkyLow, uSkyMid, smoothstep(0.28, 0.56, h));
-    col = mix(col, uSkyTop, smoothstep(0.54, 0.96, h));
-
-    // Sweeping celestial aurora ribbons
-    float rib1 = sin(d.x * 5.0 + d.z * 3.0 + uTime * 0.24) * cos(d.y * 7.0 - uTime * 0.18);
-    float rib2 = sin(d.z * 6.0 - d.x * 4.0 - uTime * 0.20);
-    float aurora = smoothstep(0.12, 0.86, rib1 * 0.5 + 0.5) * smoothstep(-0.05, 0.65, d.y);
-    col += mix(uPrimary, uSecondary, rib2 * 0.5 + 0.5) * aurora * (0.28 + uAwaken * 0.42);
-
-    // Crisp Hipparchan starfield
-    if (d.y > -0.1) {
-      vec3 cell = floor(d * 185.0);
-      float s = shash(cell);
-      if (s > 0.990) {
-        float tw = 0.6 + 0.4 * sin(uTime * 2.8 + s * 800.0);
-        float br = smoothstep(0.990, 0.9995, s) * tw * smoothstep(-0.08, 0.20, d.y);
-        col += mix(vec3(1.0, 0.94, 0.76), uPrimary, 0.4) * br * 2.3;
-      }
-    }
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
-export const BRONZE_VERT = /* glsl */ `
-  attribute float aCurvature;
-  varying vec3 vWP;
-  varying vec3 vN;
-  varying float vCurv;
-  void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWP = wp.xyz;
-    vN = normalize(mat3(modelMatrix) * normal);
-    vCurv = aCurvature;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-export const BRONZE_FRAG = /* glsl */ `
-  precision highp float;
-  uniform vec3 uPrimary;
-  uniform vec3 uSecondary;
-  uniform vec3 uFogColor;
-  uniform float uFogDensity;
-  uniform float uAwaken;
-  uniform float uGild;
-  varying vec3 vWP;
-  varying vec3 vN;
-  varying float vCurv;
-
-  void main() {
-    vec3 N = normalize(vN);
-    vec3 V = normalize(cameraPosition - vWP);
-    vec3 L1 = normalize(vec3(12.0, 26.0, 14.0));
-    vec3 L2 = normalize(vec3(-14.0, 8.0, -18.0));
-
-    float mask = smoothstep(-0.42, 0.45, vCurv);
-    vec3 dark = mix(vec3(0.14, 0.13, 0.18), vec3(0.24, 0.16, 0.10), uGild);
-    vec3 bright = mix(vec3(0.92, 0.88, 0.82), vec3(1.12, 0.84, 0.36), uGild);
-    vec3 base = mix(dark, bright, mask);
-
-    float d1 = max(dot(N, L1), 0.0);
-    float d2 = max(dot(N, L2), 0.0);
-    vec3 H1 = normalize(L1 + V);
-    float spec = pow(max(dot(N, H1), 0.0), mix(34.0, 112.0, uGild));
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-
-    vec3 col = base * (0.28 + d1 * 0.88 * mix(vec3(1.0, 0.94, 0.86), uPrimary, 0.42) + d2 * 0.52 * uSecondary);
-    col += mix(vec3(1.0, 0.92, 0.72), uPrimary, 0.38) * spec * (0.8 + 0.9 * uGild);
-    col += mix(uPrimary, uSecondary, 0.35) * fres * (0.62 + uAwaken * 1.25);
-
-    float dist = length(cameraPosition - vWP);
-    float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-    col = mix(col, uFogColor, clamp(fogFactor, 0.0, 0.96));
-
-    gl_FragColor = vec4(col, 1.0);
+    vec2 p = vUv * 2.0 - 1.0;
+    float taper = mix(0.82, 0.10, vUv.y);
+    float d = abs(p.x) / max(0.05, taper);
+    float n = sin(vUv.y * 12.0 - uTime * 9.0 + uSeed) * 0.16;
+    float mask = smoothstep(1.0, 0.14, d + n) * smoothstep(0.0, 0.20, vUv.y) * smoothstep(1.0, 0.24, vUv.y);
+    vec3 col = mix(vec3(1.5, 0.40, 0.05), vec3(2.0, 1.42, 0.46), smoothstep(0.0, 0.7, 1.0 - d));
+    col *= (1.05 + uAwaken * 0.85);
+    gl_FragColor = vec4(col, mask * 0.90);
   }
 `;
 
@@ -469,8 +331,8 @@ export const PARTICLE_VERT = /* glsl */ `
     vPhase = aAttr.y;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     float dist = max(1.0, -mv.z);
-    gl_PointSize = clamp((aAttr.x * 26.0 * (1.0 + uAwaken * 0.75) * uPixelRatio) / dist, 2.0, 28.0);
-    vAlpha = smoothstep(38.0, 2.5, dist);
+    gl_PointSize = clamp((aAttr.x * 24.0 * (1.0 + uAwaken * 0.75) * uPixelRatio) / dist, 2.0, 26.0);
+    vAlpha = smoothstep(42.0, 2.5, dist);
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -488,10 +350,10 @@ export const PARTICLE_FRAG = /* glsl */ `
     float r2 = dot(c, c);
     if (r2 > 0.25) discard;
     float core = exp(-r2 * 18.0);
-    float halo = pow(1.0 - r2 * 4.0, 2.0) * 0.58;
+    float halo = pow(1.0 - r2 * 4.0, 2.0) * 0.55;
     float tw = 0.65 + 0.35 * sin(uTime * 2.8 + vPhase * 32.0);
     vec3 col = mix(uColorA, uColorB, vPhase) * 1.45 + vec3(0.45) * core;
-    gl_FragColor = vec4(col, (core + halo) * tw * vAlpha * (0.68 + uAwaken * 0.32));
+    gl_FragColor = vec4(col, (core + halo) * tw * vAlpha * (0.65 + uAwaken * 0.35));
   }
 `;
 
@@ -520,8 +382,7 @@ export const FILMIC_POST_SHADER = {
     void main() {
       vec2 dist = vUv - 0.5;
       float r2 = dot(dist, dist);
-      // Dynamic optical chromatic aberration responding to flight speed & Awaken surge
-      float caStrength = 0.0012 + uAwaken * 0.009 + min(0.006, uSpeed * 0.03);
+      float caStrength = 0.001 + uAwaken * 0.008 + min(0.005, uSpeed * 0.025);
       vec2 ca = dist * r2 * caStrength;
 
       vec3 col;
@@ -529,57 +390,24 @@ export const FILMIC_POST_SHADER = {
       col.g = texture2D(tDiffuse, vUv).g;
       col.b = texture2D(tDiffuse, vUv - ca).b;
 
-      // Subtle radial zoom blur during Awaken hyper-surge
       if (uAwaken > 0.02) {
         vec3 acc = col;
         for (int i = 1; i <= 3; i++) {
-          float s = 1.0 - float(i) * 0.007 * uAwaken;
+          float s = 1.0 - float(i) * 0.006 * uAwaken;
           acc += texture2D(tDiffuse, 0.5 + dist * s).rgb;
         }
-        col = mix(col, acc * 0.25, uAwaken * 0.45);
+        col = mix(col, acc * 0.25, uAwaken * 0.42);
       }
 
       // Cinema vignette
-      col *= 1.0 - r2 * 0.38;
+      col *= 1.0 - r2 * 0.34;
 
-      // Shadow-weighted 35mm film grain
+      // Subtle 35mm shadow-weighted film grain
       float grain = fract(sin(dot(vUv + fract(uTime * 0.13), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
-      col += grain * 0.020 * (1.0 - luma * 0.72);
+      col += grain * 0.016 * (1.0 - luma * 0.75);
 
       gl_FragColor = vec4(col, 1.0);
     }
   `
 };
-
-export const FLAME_VERT = /* glsl */ `
-  uniform float uTime;
-  uniform float uSeed;
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    vec3 p = position;
-    float sway = sin(uTime * 6.5 + uSeed + p.y * 5.0) * 0.10 * uv.y;
-    p.x += sway;
-    p.z += cos(uTime * 5.2 + uSeed + p.y * 4.0) * 0.08 * uv.y;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-  }
-`;
-
-export const FLAME_FRAG = /* glsl */ `
-  precision highp float;
-  uniform float uTime;
-  uniform float uSeed;
-  uniform float uAwaken;
-  varying vec2 vUv;
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float taper = mix(0.85, 0.12, vUv.y);
-    float d = abs(p.x) / max(0.05, taper);
-    float n = sin(vUv.y * 12.0 - uTime * 9.0 + uSeed) * 0.18;
-    float mask = smoothstep(1.0, 0.15, d + n) * smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
-    vec3 col = mix(vec3(1.6, 0.42, 0.06), vec3(2.1, 1.45, 0.48), smoothstep(0.0, 0.7, 1.0 - d));
-    col *= (1.1 + uAwaken * 0.9);
-    gl_FragColor = vec4(col, mask * 0.92);
-  }
-`;

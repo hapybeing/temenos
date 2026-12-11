@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ΤΕΜΕΝΟΣ — Continuous 3D Mythic Odyssey</title>
-  <meta name="description" content="A continuous 3D Ancient Greek mythology world powered by Three.js WebGL2, UnrealBloom, planar mirror reflections, volumetric god rays, and a Rust/WASM physics & Antikythera kinematics engine." />
+  <title>ΤΕΜΕΝΟΣ — The Living Temple of the Cosmos</title>
+  <meta name="description" content="An interactive 3D Ancient Greek mythic experience powered by Three.js WebGL2, real museum photogrammetry sculptures, a Total Solar Eclipse shader, and a Rust/WASM Antikythera & physics engine." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet" />
@@ -21,17 +21,17 @@
       <svg class="meander-mark" viewBox="0 0 120 24" fill="none" aria-hidden="true">
         <path d="M2 20 H22 V4 H10 V14 H16 V10 M32 20 H52 V4 H40 V14 H46 V10 M62 20 H82 V4 H70 V14 H76 V10 M92 20 H112 V4 H100 V14 H106 V10" stroke="currentColor" stroke-width="1.4"/>
       </svg>
-      <div class="entry-kicker">Continuous 3D Mythic Odyssey · Rust/WASM · WebGL2</div>
+      <div class="entry-kicker">Interactive Cosmic Sanctuary · Rust/WASM · WebGL2</div>
       <h1 class="entry-h1">ΤΕΜΕΝΟΣ</h1>
-      <div class="entry-sub">Fly Through Five Living Sanctuaries of Ancient Greece</div>
+      <div class="entry-sub">The Living Temple of the Cosmos</div>
       <p class="entry-desc">
-        Scroll to soar continuously across a 260-meter mirrored cosmos — from the Tholos of Helios
-        and Poseidon’s sunken trench through Hephaestus’s colossal Rust-driven Antikythera gears,
-        Nike’s cloud citadel, and the astral Styx of Persephone.
+        Scroll to transform one monumental sanctuary across five mythic acts — from golden Aegean dawn
+        and Poseidon’s surging deep through the Rust-driven Antikythera clockwork, Nike’s levitating
+        colonnade, and the Total Solar Eclipse of Elysium.
       </p>
       <div class="entry-actions">
-        <button class="entry-btn primary" id="btn-enter-sound">Begin Odyssey with Sound</button>
-        <button class="entry-btn ghost" id="btn-enter-silent">Begin Silently</button>
+        <button class="entry-btn primary" id="btn-enter-sound">Enter with Sound</button>
+        <button class="entry-btn ghost" id="btn-enter-silent">Enter Silently</button>
       </div>
     </div>
   </div>
@@ -44,17 +44,17 @@
           <span class="brand-title">ΤΕΜΕΝΟΣ</span>
           <span class="brand-pill" id="rust-pill">RUST/WASM · 60 FPS</span>
         </div>
-        <div class="brand-sub">Scroll to Fly · Drag to Orbit 360° · Hold Space to Awaken</div>
+        <div class="brand-sub">Scroll to Transform · Click Sea for Shockwave · Drag 360° · Hold Space to Invoke</div>
       </div>
       <div class="top-actions">
-        <button class="btn active" id="btn-tour">Auto-Fly: On</button>
+        <button class="btn" id="btn-tour">Auto-Drift: Off</button>
         <button class="btn" id="btn-sound">Sound: Off</button>
         <button class="btn" id="btn-codex">Codex</button>
       </div>
     </header>
 
-    <!-- Right-Edge Vertical Odyssey Spine (No PowerPoint Slide Dock!) -->
-    <aside class="odyssey-spine" aria-label="Sanctuary Waypoints">
+    <!-- Right-Edge Vertical Act Spine -->
+    <aside class="odyssey-spine" aria-label="Mythic Acts">
       <div class="spine-track">
         <div class="spine-fill" id="spine-fill"></div>
       </div>
@@ -62,17 +62,17 @@
       <div class="spine-depth" id="spine-depth">00%</div>
     </aside>
 
-    <!-- Floating Box-Free Editorial Sanctuary Caption -->
+    <!-- Floating Box-Free Editorial Act Caption -->
     <footer class="hud-bottom">
       <div class="placard" id="placard">
-        <div class="placard-kicker" id="placard-kicker">SANCTUARY I · ANCIENT LYDIAN HARMONIA</div>
+        <div class="placard-kicker" id="placard-kicker">ACT I · ANCIENT LYDIAN HARMONIA</div>
         <div class="placard-greek" id="placard-greek">ΗΛΙΟΣ · ΜΕΤΡΟΝ ΑΡΙΣΤΟΝ</div>
         <div class="placard-title" id="placard-title">Helios &amp; The Golden Acropolis</div>
         <p class="placard-desc" id="placard-desc"></p>
       </div>
 
       <div class="awaken-wrap">
-        <button class="btn-awaken" id="btn-awaken">Hold Space · Awaken</button>
+        <button class="btn-awaken" id="btn-awaken">Hold Space · Invoke</button>
       </div>
     </footer>
   </div>
