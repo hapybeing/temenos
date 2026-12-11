@@ -3,8 +3,10 @@ import { GreekAudioEngine } from '../engine/GreekAudio';
 import { PantheonScene, TelemetrySnapshot } from '../engine/PantheonScene';
 
 export class UIController {
-  private tabs: HTMLButtonElement[] = [];
-  private btnMode: HTMLButtonElement;
+  private spineNodes: HTMLButtonElement[] = [];
+  private spineFill: HTMLElement;
+  private spineDepth: HTMLElement;
+  private placard: HTMLElement;
   private btnTour: HTMLButtonElement;
   private btnSound: HTMLButtonElement;
   private btnAwaken: HTMLButtonElement;
@@ -13,7 +15,9 @@ export class UIController {
   private rustPill: HTMLElement;
 
   constructor(private scene: PantheonScene, private audio: GreekAudioEngine) {
-    this.btnMode = document.getElementById('btn-mode') as HTMLButtonElement;
+    this.spineFill = document.getElementById('spine-fill') as HTMLElement;
+    this.spineDepth = document.getElementById('spine-depth') as HTMLElement;
+    this.placard = document.getElementById('placard') as HTMLElement;
     this.btnTour = document.getElementById('btn-tour') as HTMLButtonElement;
     this.btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
     this.btnAwaken = document.getElementById('btn-awaken') as HTMLButtonElement;
@@ -21,31 +25,48 @@ export class UIController {
     this.codexDrawer = document.getElementById('codex-drawer') as HTMLElement;
     this.rustPill = document.getElementById('rust-pill') as HTMLElement;
 
-    this.buildRealmDock();
+    this.buildOdysseySpine();
     this.bindControls();
     this.initMagneticCursor();
     this.syncRealm(0);
   }
 
-  private buildRealmDock(): void {
-    const dock = document.getElementById('realm-dock') as HTMLElement;
-    dock.innerHTML = '';
-    this.tabs = REALMS.map((r, i) => {
+  private buildOdysseySpine(): void {
+    const container = document.getElementById('spine-nodes') as HTMLElement;
+    container.innerHTML = '';
+    this.spineNodes = REALMS.map((r, i) => {
       const btn = document.createElement('button');
-      btn.className = 'realm-tab' + (i === 0 ? ' active' : '');
-      btn.style.setProperty('--tab-color', r.accentHex);
-      btn.innerHTML = `<img class="tab-thumb" src="${r.relicUri}" alt="${r.shortName}" onerror="this.style.display='none'" /><div class="tab-meta"><div class="tab-num">Realm ${r.numeral}</div><div class="tab-name">${r.shortName}</div></div>`;
-      btn.addEventListener('click', () => { this.scene.setPantheonMode(false); this.scene.selectRealm(i, true); });
-      dock.appendChild(btn);
+      btn.className = 'spine-node' + (i === 0 ? ' active' : '');
+      btn.innerHTML = `
+        <span class="node-label">${r.shortName}</span>
+        <span class="node-dot">${r.numeral}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.scene.autoFly = false;
+        this.syncAutoFlyUI();
+        this.scene.flyToRealm(i, true);
+      });
+      container.appendChild(btn);
       return btn;
     });
+  }
+
+  private syncAutoFlyUI(): void {
+    this.btnTour.textContent = this.scene.autoFly ? 'Auto-Fly: On' : 'Auto-Fly: Off';
+    this.btnTour.classList.toggle('active', this.scene.autoFly);
   }
 
   private bindControls(): void {
     const veil = document.getElementById('entry-veil') as HTMLElement;
     const enter = (withSound: boolean) => {
       veil.classList.add('hidden');
-      if (withSound) { this.audio.setEnabled(true); this.btnSound.textContent = 'Sound: On'; this.btnSound.classList.add('active'); this.audio.playChordBurst(this.scene.activeRealm); }
+      this.scene.hasEntered = true;
+      if (withSound) {
+        this.audio.setEnabled(true);
+        this.btnSound.textContent = 'Sound: On';
+        this.btnSound.classList.add('active');
+        this.audio.playChordBurst(this.scene.activeRealm);
+      }
     };
     document.getElementById('btn-enter-sound')?.addEventListener('click', () => enter(true));
     document.getElementById('btn-enter-silent')?.addEventListener('click', () => enter(false));
@@ -56,11 +77,10 @@ export class UIController {
       this.btnSound.textContent = next ? 'Sound: On' : 'Sound: Off';
       this.btnSound.classList.toggle('active', next);
     });
-    this.btnMode.addEventListener('click', () => this.scene.setPantheonMode(!this.scene.pantheonMode));
+
     this.btnTour.addEventListener('click', () => {
-      this.scene.autoTour = !this.scene.autoTour;
-      this.btnTour.textContent = this.scene.autoTour ? 'Cinema: On' : 'Cinema: Off';
-      this.btnTour.classList.toggle('active', this.scene.autoTour);
+      this.scene.autoFly = !this.scene.autoFly;
+      this.syncAutoFlyUI();
     });
 
     const toggleCodex = (force?: boolean) => {
@@ -72,40 +92,62 @@ export class UIController {
     this.btnCodex.addEventListener('click', () => toggleCodex());
     document.getElementById('btn-codex-close')?.addEventListener('click', () => toggleCodex(false));
 
-    const setAwakenUI = (on: boolean) => { this.btnAwaken.classList.toggle('awakening', on); this.scene.setAwaken(on); };
-    this.btnAwaken.addEventListener('pointerdown', (e) => { e.preventDefault(); setAwakenUI(true); });
+    const setAwakenUI = (on: boolean) => {
+      this.btnAwaken.classList.toggle('awakening', on);
+      this.scene.setAwaken(on);
+    };
+    this.btnAwaken.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      setAwakenUI(true);
+    });
     window.addEventListener('pointerup', () => setAwakenUI(false));
 
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Space') { e.preventDefault(); setAwakenUI(true); }
-      else if (e.key >= '1' && e.key <= '5') { this.scene.setPantheonMode(false); this.scene.selectRealm(parseInt(e.key, 10) - 1, true); }
-      else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') this.scene.selectRealm(this.scene.activeRealm + 1, true);
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') this.scene.selectRealm(this.scene.activeRealm - 1, true);
-      else if (e.key.toLowerCase() === 'p') this.scene.setPantheonMode(!this.scene.pantheonMode);
-      else if (e.key.toLowerCase() === 'c') toggleCodex();
-      else if (e.key === 'Escape') toggleCodex(false);
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setAwakenUI(true);
+      } else if (e.key >= '1' && e.key <= '5') {
+        this.scene.autoFly = false;
+        this.syncAutoFlyUI();
+        this.scene.flyToRealm(parseInt(e.key, 10) - 1, true);
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        this.scene.autoFly = false;
+        this.syncAutoFlyUI();
+        this.scene.flyToRealm(this.scene.activeRealm + 1, true);
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        this.scene.autoFly = false;
+        this.syncAutoFlyUI();
+        this.scene.flyToRealm(this.scene.activeRealm - 1, true);
+      } else if (e.key.toLowerCase() === 'c') {
+        toggleCodex();
+      } else if (e.key === 'Escape') {
+        toggleCodex(false);
+      }
     });
-    window.addEventListener('keyup', (e) => { if (e.code === 'Space') setAwakenUI(false); });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') setAwakenUI(false);
+    });
   }
 
   public syncRealm(idx: number): void {
     const r = REALMS[idx];
     document.documentElement.style.setProperty('--accent', r.accentHex);
     document.documentElement.style.setProperty('--accent-glow', r.accentHex + '55');
-    (document.getElementById('placard-kicker') as HTMLElement).textContent = r.kicker;
+    (document.getElementById('placard-kicker') as HTMLElement).textContent = r.kicker.replace('REALM', 'SANCTUARY');
     (document.getElementById('placard-greek') as HTMLElement).textContent = r.greek;
     (document.getElementById('placard-title') as HTMLElement).textContent = r.title;
     (document.getElementById('placard-desc') as HTMLElement).textContent = r.desc;
+
     (document.getElementById('codex-greek') as HTMLElement).textContent = r.greek;
     (document.getElementById('codex-title') as HTMLElement).textContent = r.title;
     (document.getElementById('codex-meta') as HTMLElement).textContent = r.codexMeta;
     (document.getElementById('codex-essay') as HTMLElement).textContent = r.codexEssay;
-    this.tabs.forEach((t, i) => t.classList.toggle('active', i === idx));
+
+    this.spineNodes.forEach((n, i) => n.classList.toggle('active', i === idx));
   }
 
-  public syncMode(pantheon: boolean): void {
-    this.btnMode.textContent = pantheon ? 'Mode: Pantheon 360°' : 'Mode: Odyssey';
-    this.btnMode.classList.toggle('active', pantheon);
+  public syncMode(_pantheon: boolean): void {
+    // Unified continuous 3D Odyssey world
   }
 
   public syncTelemetry(s: TelemetrySnapshot): void {
@@ -114,18 +156,43 @@ export class UIController {
     (document.getElementById('st-anomaly') as HTMLElement).textContent = `${s.anomalyRad.toFixed(2)} rad`;
     (document.getElementById('st-saros') as HTMLElement).textContent = `${s.sarosRad.toFixed(2)} rad`;
     (document.getElementById('st-ms') as HTMLElement).textContent = `${s.rustMs.toFixed(2)} ms`;
+
+    const pct = Math.round(s.progress * 100);
+    this.spineFill.style.height = `${Math.max(2, pct)}%`;
+    this.spineDepth.textContent = `${String(pct).padStart(2, '0')}%`;
+
+    // Breathe editorial typography softly based on 3D proximity to sanctuary
+    const op = 0.35 + s.realmProximity * 0.65;
+    this.placard.style.opacity = op.toFixed(2);
+    this.syncAutoFlyUI();
   }
 
   private initMagneticCursor(): void {
-    const ring = document.getElementById('cursor-ring'), dot = document.getElementById('cursor-dot');
+    const ring = document.getElementById('cursor-ring');
+    const dot = document.getElementById('cursor-dot');
     if (!ring || !dot) return;
-    let tx = window.innerWidth / 2, ty = window.innerHeight / 2, rx = tx, ry = ty;
+
+    let tx = window.innerWidth / 2;
+    let ty = window.innerHeight / 2;
+    let rx = tx;
+    let ry = ty;
+
     window.addEventListener('pointermove', (e) => {
-      tx = e.clientX; ty = e.clientY;
-      dot.style.left = `${tx}px`; dot.style.top = `${ty}px`;
-      ring.classList.toggle('active', Boolean((e.target as HTMLElement)?.closest('button')));
+      tx = e.clientX;
+      ty = e.clientY;
+      dot.style.left = `${tx}px`;
+      dot.style.top = `${ty}px`;
+      const overBtn = Boolean((e.target as HTMLElement)?.closest('button'));
+      ring.classList.toggle('active', overBtn);
     });
-    const tick = () => { rx += (tx - rx) * 0.16; ry += (ty - ry) * 0.16; ring.style.left = `${rx}px`; ring.style.top = `${ry}px`; requestAnimationFrame(tick); };
+
+    const tick = () => {
+      rx += (tx - rx) * 0.16;
+      ry += (ty - ry) * 0.16;
+      ring.style.left = `${rx}px`;
+      ring.style.top = `${ry}px`;
+      requestAnimationFrame(tick);
+    };
     requestAnimationFrame(tick);
   }
 }
