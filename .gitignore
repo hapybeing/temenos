@@ -1,0 +1,4 @@
+node_modules
+dist
+crates/temenos-wasm/target
+.DS_Store
