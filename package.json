@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "sync:assets": "node scripts/sync-assets.mjs",
+    "prebuild": "node scripts/sync-assets.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "build:wasm": "cd crates/temenos-wasm && cargo build --release --target wasm32-unknown-unknown && cd ../.. && mkdir -p public/wasm && cp crates/temenos-wasm/target/wasm32-unknown-unknown/release/temenos_engine.wasm public/wasm/temenos_engine.wasm"
+    "build:wasm": "cd crates/temenos-wasm && cargo build --release --target wasm32-unknown-unknown"
   },
   "dependencies": {
     "three": "^0.170.0"
