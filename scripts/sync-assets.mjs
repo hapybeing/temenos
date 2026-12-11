@@ -3,12 +3,17 @@ import { dirname, resolve, normalize } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
 const ASSET_PACK_URL =
-  'https://drive.google.com/uc?export=download&id=1nDmF-fR1CstsTBtrv_4pHtd-l7S08C9b';
+  'https://drive.google.com/uc?export=download&id=1nMrqtO-Ho9tNaiBf0rVoY6LxU6ograB6';
 
 const SENTINELS = [
-  'public/assets/realms/helios_vista.webp',
-  'public/assets/realms/elysium_depth.webp',
-  'public/wasm/temenos_engine.wasm',
+  'public/assets/models/apollo.glb',
+  'public/assets/models/poseidon.glb',
+  'public/assets/models/heracles.glb',
+  'public/assets/models/aphrodite.glb',
+  'public/assets/models/persephone.glb',
+  'public/assets/env/aegean_sunset_1k.hdr',
+  'public/assets/tex/marble_diff.jpg',
+  'public/assets/tex/stone_diff.jpg'
 ];
 
 function extractZip(buffer, outDir) {
@@ -50,7 +55,6 @@ function extractZip(buffer, outDir) {
     if (!cleanRel.startsWith('public/')) continue;
 
     const destPath = resolve(outDir, cleanRel);
-    if (existsSync(destPath)) continue;
 
     const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
     const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
@@ -77,11 +81,11 @@ function extractZip(buffer, outDir) {
 async function main() {
   const root = process.cwd();
   if (SENTINELS.every((rel) => existsSync(resolve(root, rel)))) {
-    console.log('[temenos] Artworks and WASM binary already present.');
+    console.log('[temenos] Museum GLB sculptures, HDRI, PBR maps, and WASM already present.');
     return;
   }
 
-  console.log('[temenos] Fetching high-res realm artworks, depth maps, and WASM binary...');
+  console.log('[temenos] Fetching museum GLB sculptures, HDRI, PBR maps, and rebuilt WASM...');
   const res = await fetch(ASSET_PACK_URL, { redirect: 'follow' });
   if (!res.ok) {
     throw new Error(`Failed to fetch asset pack: HTTP ${res.status} ${res.statusText}`);
@@ -89,7 +93,7 @@ async function main() {
 
   const buffer = Buffer.from(await res.arrayBuffer());
   const count = extractZip(buffer, root);
-  console.log(`[temenos] Extracted ${count} binary assets into public/.`);
+  console.log(`[temenos] Extracted ${count} museum binary assets into public/.`);
 }
 
 main().catch((err) => {

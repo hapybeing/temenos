@@ -3,32 +3,34 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Water } from 'three/examples/jsm/objects/Water.js';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { REALMS } from '../data/realms';
 import { RustKernel } from './wasmBridge';
 import { GreekAudioEngine } from './GreekAudio';
 import {
-  BRONZE_FRAG,
-  BRONZE_VERT,
+  buildCircularEntablature,
+  buildCliffIsland,
+  buildPedimentedPortico,
+  buildStatuePedestal,
+  createTemenosMaterials,
+  loadAegeanEnvironment,
+  TemenosMaterials
+} from './materials';
+import {
   CLOUD_FRAG,
   CLOUD_VERT,
   FILMIC_POST_SHADER,
+  FLAME_FRAG,
+  FLAME_VERT,
   GOD_RAY_FRAG,
   GOD_RAY_VERT,
   MAGMA_RIFT_FRAG,
   MAGMA_RIFT_VERT,
-  MONOLITH_FRAG,
-  MONOLITH_VERT,
   PARTICLE_FRAG,
-  PARTICLE_VERT,
-  RIBBON_FRAG,
-  RIBBON_VERT,
-  SKY_FRAG,
-  SKY_VERT,
-  SOLAR_CORONA_FRAG,
-  SOLAR_CORONA_VERT,
-  WATER_CAUSTICS_FRAG,
-  WATER_CAUSTICS_VERT
+  PARTICLE_VERT
 } from './shaders';
 
 export interface TelemetrySnapshot {
@@ -42,13 +44,21 @@ export interface TelemetrySnapshot {
 }
 
 const SANCTUARY_T = [0.05, 0.28, 0.51, 0.75, 0.96];
+const SANCTUARY_CENTERS = [
+  new THREE.Vector3(0, 4.2, 0),
+  new THREE.Vector3(0, 0.8, -62),
+  new THREE.Vector3(0, 2.4, -124),
+  new THREE.Vector3(0, 13.5, -186),
+  new THREE.Vector3(0, 9.5, -248)
+];
 
-function withCurv(geo: THREE.BufferGeometry, val: number): THREE.BufferGeometry {
-  const arr = new Float32Array(geo.attributes.position.count);
-  arr.fill(val);
-  geo.setAttribute('aCurvature', new THREE.BufferAttribute(arr, 1));
-  return geo;
-}
+const MOODS = [
+  { sunElev: 11.0, sunAzim: 158, fog: 0x3a2622, fogDens: 0.0072, key: 0xffc684, keyInt: 3.6, hemiSky: 0x89a8d8, hemiGnd: 0x4b3522 },
+  { sunElev: 7.0,  sunAzim: 172, fog: 0x122634, fogDens: 0.0085, key: 0x9ce2e8, keyInt: 3.1, hemiSky: 0x4da0b8, hemiGnd: 0x10222a },
+  { sunElev: 2.5,  sunAzim: 195, fog: 0x261210, fogDens: 0.0095, key: 0xff8a48, keyInt: 3.4, hemiSky: 0x5c3630, hemiGnd: 0x3a1408 },
+  { sunElev: 13.0, sunAzim: 145, fog: 0x3b2640, fogDens: 0.0068, key: 0xffd2b8, keyInt: 3.7, hemiSky: 0xd0a2d8, hemiGnd: 0x54384a },
+  { sunElev: 0.8,  sunAzim: 210, fog: 0x0d1022, fogDens: 0.0078, key: 0xb4c4ff, keyInt: 2.6, hemiSky: 0x4e5ea0, hemiGnd: 0x1a182c }
+];
 
 export class PantheonScene {
   private renderer: THREE.WebGLRenderer;
@@ -59,46 +69,37 @@ export class PantheonScene {
   private filmicPass: ShaderPass;
   private rust: RustKernel;
   private audio: GreekAudioEngine;
+  private mats!: TemenosMaterials;
 
-  // Shared reactive uniforms continuously morphed along the 260m 3D spline
+  private sky!: Sky;
+  private water!: Water;
+  private sunDir = new THREE.Vector3();
+  private keyLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private statueRimLight!: THREE.PointLight;
+  private fog!: THREE.FogExp2;
+  private brazierLights: { light: THREE.PointLight; baseInt: number; phase: number }[] = [];
+
   private U = {
     uTime: { value: 0 },
-    uAwaken: { value: 0 },
-    uPrimary: { value: new THREE.Color(...REALMS[0].primary) },
-    uSecondary: { value: new THREE.Color(...REALMS[0].secondary) },
-    uSkyTop: { value: new THREE.Color(...REALMS[0].skyTop) },
-    uSkyMid: { value: new THREE.Color(...REALMS[0].skyMid) },
-    uSkyLow: { value: new THREE.Color(...REALMS[0].skyLow) },
-    uFogColor: { value: new THREE.Color(...REALMS[0].skyMid).multiplyScalar(0.55) },
-    uFogDensity: { value: 0.014 }
+    uAwaken: { value: 0 }
   };
 
-  // Continuous 3D Flight Spline
   private flightCurve!: THREE.CatmullRomCurve3;
   private lookCurve!: THREE.CatmullRomCurve3;
-  private skyDome!: THREE.Mesh;
   private particlePoints!: THREE.Points;
 
-  // Animated World Elements
-  private solarGroup = new THREE.Group();
-  private solarRings: THREE.Mesh[] = [];
-  private tridentRings: THREE.Mesh[] = [];
   private antikytheraGroup = new THREE.Group();
   private gearMeshes: THREE.Mesh[] = [];
-  private armRings: THREE.Mesh[] = [];
   private wingPair: THREE.Mesh[] = [];
   private cloudSprites: { mesh: THREE.Mesh; baseX: number; speed: number; phase: number }[] = [];
-  private styxLanterns: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
-  private elysiumRings: THREE.Mesh[] = [];
-  private monolithMouseUniforms: { value: THREE.Vector2 }[] = [];
-  private floatingShards: { mesh: THREE.Mesh; base: THREE.Vector3; speed: number; phase: number }[] = [];
+  private flameMeshes: THREE.Mesh[] = [];
+  private elysiumMeridian!: THREE.Group;
 
-  // Rust Verlet Silk Banners (live in Helios Tholos)
   private clothGeo!: THREE.BufferGeometry;
   private clothPosArr!: Float32Array;
   private clothNormArr!: Float32Array;
 
-  // Rust Curl-Noise Particles (follow camera through the entire 260m cosmos)
   private pPosArr!: Float32Array;
   private pGeo!: THREE.BufferGeometry;
   private pUniforms!: {
@@ -109,7 +110,6 @@ export class PantheonScene {
     uColorB: { value: THREE.Color };
   };
 
-  // Interactive Flight & Orbit State
   public activeRealm = 0;
   public autoFly = true;
   public hasEntered = false;
@@ -124,7 +124,6 @@ export class PantheonScene {
   private smoothMX = 0;
   private smoothMY = 0;
 
-  // Free 360° orbit offset (drag anywhere to look around freely!)
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
@@ -133,8 +132,8 @@ export class PantheonScene {
   private targetOrbitYaw = 0;
   private targetOrbitPitch = 0;
 
-  private camPos = new THREE.Vector3(0, 5.5, 22);
-  private camTarget = new THREE.Vector3(0, 4.2, -10);
+  private camPos = new THREE.Vector3(0, 7.2, 22);
+  private camTarget = new THREE.Vector3(0, 6.8, 0);
   private tmpColA = new THREE.Color();
   private tmpColB = new THREE.Color();
   private tmpVecA = new THREE.Vector3();
@@ -167,156 +166,208 @@ export class PantheonScene {
     const h = window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(50, w / h, 0.2, 420);
+    this.fog = new THREE.FogExp2(MOODS[0].fog, MOODS[0].fogDens);
+    this.scene.fog = this.fog;
 
-    // Post-Processing: RenderPass -> UnrealBloomPass -> Filmic Chromatic/Speed/Grain Pass
-    this.composer = new EffectComposer(this.renderer);
+    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.25, 950);
+
+    const rt = new THREE.WebGLRenderTarget(w * dpr, h * dpr, {
+      type: THREE.HalfFloatType,
+      samples: 4
+    });
+    this.composer = new EffectComposer(this.renderer, rt);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.48, 0.68, 0.68);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.26, 0.62, 1.12);
     this.composer.addPass(this.bloomPass);
 
     this.filmicPass = new ShaderPass(FILMIC_POST_SHADER);
     this.composer.addPass(this.filmicPass);
+    this.composer.addPass(new OutputPass());
+
+    loadAegeanEnvironment(this.renderer, this.scene);
+    this.mats = createTemenosMaterials(this.renderer);
 
     this.buildCurves();
+    this.buildAtmosphereAndLights();
     this.buildWorld();
     this.bindPointerAndResize(canvas);
+
+    const params = new URLSearchParams(window.location.search);
+    const qRealm = params.get('realm');
+    if (qRealm !== null) {
+      const idx = Math.max(0, Math.min(4, parseInt(qRealm, 10) || 0));
+      this.progress = SANCTUARY_T[idx];
+      this.targetProgress = SANCTUARY_T[idx];
+      this.prevProgress = SANCTUARY_T[idx];
+      this.autoFly = false;
+      this.hasEntered = true;
+    }
+
     this.animate(performance.now());
   }
 
   private buildCurves(): void {
-    // Sweeping 260-meter cinema camera flight path weaving through all 5 3D Sanctuaries
     this.flightCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 5.2, 24),       // Threshold approach to Helios Tholos
-      new THREE.Vector3(3.2, 4.6, 10),     // Sweeping inside Helios Colonnade
-      new THREE.Vector3(-4.5, 4.2, -16),   // Exiting Helios over mirror sea
-      new THREE.Vector3(5.8, 3.6, -42),    // Diving low into Poseidon's Abyssal Trench
-      new THREE.Vector3(-2.8, 3.8, -66),   // Gliding past sunken columns & trident rings
-      new THREE.Vector3(4.5, 5.0, -96),    // Approaching Hephaestus's Antikythera Forge
-      new THREE.Vector3(-1.2, 4.8, -120),  // Flying straight THROUGH the colossal spinning gears
-      new THREE.Vector3(-6.2, 7.5, -148),  // Beginning dramatic climb into Olympus clouds
-      new THREE.Vector3(3.5, 14.5, -176),  // Soaring through Nike's colossal beating marble wings
-      new THREE.Vector3(-3.2, 13.8, -208), // Emerging into twilight astral Styx
-      new THREE.Vector3(0.0, 12.6, -234)   // Arriving at Persephone & Elysium Celestial Pool
+      new THREE.Vector3(0, 7.0, 26),
+      new THREE.Vector3(4.2, 6.4, 14.5),
+      new THREE.Vector3(-12.0, 5.2, -16),
+      new THREE.Vector3(8.5, 3.2, -44),
+      new THREE.Vector3(3.6, 3.0, -50),
+      new THREE.Vector3(-11.5, 4.8, -86),
+      new THREE.Vector3(4.5, 5.4, -109),
+      new THREE.Vector3(-10.5, 9.5, -148),
+      new THREE.Vector3(2.8, 16.0, -172),
+      new THREE.Vector3(-9.5, 13.8, -212),
+      new THREE.Vector3(1.8, 12.2, -234)
     ]);
 
     this.lookCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 4.4, -2),
-      new THREE.Vector3(0, 4.5, -14),
-      new THREE.Vector3(0, 4.0, -40),
-      new THREE.Vector3(0, 4.2, -68),
-      new THREE.Vector3(0, 4.5, -92),
-      new THREE.Vector3(0, 5.2, -124),
-      new THREE.Vector3(0, 5.6, -146),
-      new THREE.Vector3(0, 12.5, -180),
-      new THREE.Vector3(0, 14.5, -202),
+      new THREE.Vector3(0, 7.6, 0),
+      new THREE.Vector3(0, 7.8, 0),
+      new THREE.Vector3(0, 4.0, -45),
+      new THREE.Vector3(0, 4.2, -62),
+      new THREE.Vector3(0, 4.8, -62),
+      new THREE.Vector3(0, 4.8, -116),
+      new THREE.Vector3(0, 6.2, -124),
+      new THREE.Vector3(0, 14.5, -180),
+      new THREE.Vector3(0, 17.2, -186),
       new THREE.Vector3(0, 12.2, -242),
-      new THREE.Vector3(0, 12.4, -264)
+      new THREE.Vector3(0, 12.6, -248)
     ]);
   }
 
+  private buildAtmosphereAndLights(): void {
+    this.sky = new Sky();
+    this.sky.scale.setScalar(900);
+    const skyU = this.sky.material.uniforms;
+    skyU['turbidity'].value = 8.5;
+    skyU['rayleigh'].value = 2.6;
+    skyU['mieCoefficient'].value = 0.005;
+    skyU['mieDirectionalG'].value = 0.84;
+    this.scene.add(this.sky);
+
+    this.water = new Water(new THREE.PlaneGeometry(900, 900), {
+      textureWidth: 512,
+      textureHeight: 512,
+      waterNormals: this.mats.waterNormals,
+      sunDirection: new THREE.Vector3(0.4, 0.25, -0.8),
+      sunColor: 0xffcc88,
+      waterColor: 0x062030,
+      distortionScale: 2.6,
+      fog: true
+    });
+    this.water.rotation.x = -Math.PI / 2;
+    this.water.position.set(0, 0.0, -120);
+    this.scene.add(this.water);
+
+    this.keyLight = new THREE.DirectionalLight(MOODS[0].key, MOODS[0].keyInt);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 110;
+    const d = 28;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.035;
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    this.hemiLight = new THREE.HemisphereLight(MOODS[0].hemiSky, MOODS[0].hemiGnd, 0.48);
+    this.scene.add(this.hemiLight);
+
+    this.statueRimLight = new THREE.PointLight(0xffb868, 28, 30, 1.6);
+    this.scene.add(this.statueRimLight);
+  }
+
   private buildWorld(): void {
-    const loader = new THREE.TextureLoader();
-
-    // 1. Camera-Following Aurora & Hipparchan Star Sky Dome
-    this.skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(220, 32, 24),
-      new THREE.ShaderMaterial({
-        vertexShader: SKY_VERT,
-        fragmentShader: SKY_FRAG,
-        uniforms: this.U,
-        side: THREE.BackSide,
-        depthWrite: false
-      })
-    );
-    this.scene.add(this.skyDome);
-
-    const goldMat = new THREE.ShaderMaterial({
-      vertexShader: BRONZE_VERT,
-      fragmentShader: BRONZE_FRAG,
-      uniforms: { ...this.U, uGild: { value: 0.94 } }
-    });
-    const marbleMat = new THREE.ShaderMaterial({
-      vertexShader: BRONZE_VERT,
-      fragmentShader: BRONZE_FRAG,
-      uniforms: { ...this.U, uGild: { value: 0.14 } }
-    });
-    const darkStoneMat = new THREE.ShaderMaterial({
-      vertexShader: BRONZE_VERT,
-      fragmentShader: BRONZE_FRAG,
-      uniforms: { ...this.U, uGild: { value: 0.32 } }
-    });
-
     const colGeo = this.rust.buildGeometry(0);
+    const stylobateGeo = this.rust.buildGeometry(1);
+    const tripodGeo = this.rust.buildGeometry(3);
+    const amphoraGeo = this.rust.buildGeometry(4);
     const wingGeo = this.rust.buildGeometry(5);
 
-    // Helper: Build a sculpted 3D depth-displaced curved Portal Monolith
-    const createMonolith = (realmIdx: number, pos: THREE.Vector3, scale = 1.0): THREE.Group => {
-      const r = REALMS[realmIdx];
-      const group = new THREE.Group();
-      group.position.copy(pos);
-      group.scale.setScalar(scale);
+    const gltfLoader = new GLTFLoader();
 
-      const vistaTex = loader.load(r.vistaUri);
-      vistaTex.colorSpace = THREE.SRGBColorSpace;
-      const depthTex = loader.load(r.depthUri);
-
-      const geo = new THREE.PlaneGeometry(13.5, 7.6, 64, 36);
-      const pa = geo.attributes.position;
-      for (let i = 0; i < pa.count; i++) {
-        const nx = pa.getX(i) / 6.75;
-        pa.setZ(i, -(nx * nx) * 1.15);
-      }
-      geo.computeVertexNormals();
-
-      const mouseU = { value: new THREE.Vector2(0, 0) };
-      this.monolithMouseUniforms.push(mouseU);
-
-      const mesh = new THREE.Mesh(
-        geo,
-        new THREE.ShaderMaterial({
-          vertexShader: MONOLITH_VERT,
-          fragmentShader: MONOLITH_FRAG,
-          uniforms: {
-            uMap: { value: vistaTex },
-            uDepth: { value: depthTex },
-            uTime: this.U.uTime,
-            uAwaken: this.U.uAwaken,
-            uMode: { value: r.motionMode },
-            uMouse: mouseU,
-            uPrimary: { value: new THREE.Color(...r.primary) },
-            uSecondary: { value: new THREE.Color(...r.secondary) },
-            uFogColor: this.U.uFogColor,
-            uFogDensity: this.U.uFogDensity
-          },
-          side: THREE.DoubleSide
-        })
-      );
-      group.add(mesh);
-
-      // Architectural bronze crown & pedestal framing the 3D monolith
-      const crown = new THREE.Mesh(withCurv(new THREE.BoxGeometry(14.6, 0.34, 0.85), 0.9), goldMat);
-      crown.position.set(0, 4.1, -0.4);
-      const base = new THREE.Mesh(withCurv(new THREE.BoxGeometry(15.2, 0.45, 1.4), 0.7), marbleMat);
-      base.position.set(0, -4.05, -0.3);
-      group.add(crown, base);
-
-      return group;
+    const placeMuseumStatue = (
+      url: string,
+      parent: THREE.Object3D,
+      pos: THREE.Vector3,
+      heightMeters: number,
+      rotY: number,
+      material: THREE.Material
+    ): void => {
+      gltfLoader.load(url, (gltf) => {
+        const root = gltf.scene;
+        root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            m.material = material;
+            m.castShadow = true;
+            m.receiveShadow = true;
+          }
+        });
+        root.position.copy(pos);
+        root.scale.setScalar(heightMeters);
+        root.rotation.y = rotY;
+        parent.add(root);
+      });
     };
 
-    // Helper: Add volumetric Fresnel-softened God Ray light shafts
-    const addGodRays = (center: THREE.Vector3, count: number, spread: number, colorHex: string, height = 34): void => {
-      const rayGeo = new THREE.CylinderGeometry(1.1, 4.6, height, 24, 1, true);
+    const addBrazier = (parent: THREE.Object3D, pos: THREE.Vector3, scale = 1.0, addLight = false): void => {
+      const g = new THREE.Group();
+      g.position.copy(pos);
+      g.scale.setScalar(scale);
+
+      const tripod = new THREE.Mesh(tripodGeo, this.mats.bronze);
+      tripod.castShadow = true;
+      tripod.receiveShadow = true;
+      g.add(tripod);
+
+      const seed = pos.x * 1.7 + pos.z * 0.9;
+      const flameMat = new THREE.ShaderMaterial({
+        vertexShader: FLAME_VERT,
+        fragmentShader: FLAME_FRAG,
+        uniforms: { uTime: this.U.uTime, uSeed: { value: seed }, uAwaken: this.U.uAwaken },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide
+      });
+      const fGeo = new THREE.PlaneGeometry(0.95, 1.45, 6, 12);
+      const f1 = new THREE.Mesh(fGeo, flameMat);
+      f1.position.y = 2.18;
+      const f2 = f1.clone();
+      f2.rotation.y = Math.PI * 0.5;
+      g.add(f1, f2);
+      this.flameMeshes.push(f1, f2);
+
+      if (addLight) {
+        const pt = new THREE.PointLight(0xff8a36, 16, 22, 1.7);
+        pt.position.set(0, 2.5, 0);
+        g.add(pt);
+        this.brazierLights.push({ light: pt, baseInt: 16, phase: seed });
+      }
+      parent.add(g);
+    };
+
+    const addSunShafts = (center: THREE.Vector3, colorHex: string, count = 2): void => {
+      const rayGeo = new THREE.CylinderGeometry(1.2, 4.2, 32, 20, 1, true);
       const rayMat = new THREE.ShaderMaterial({
         vertexShader: GOD_RAY_VERT,
         fragmentShader: GOD_RAY_FRAG,
@@ -331,97 +382,44 @@ export class PantheonScene {
         side: THREE.DoubleSide
       });
       for (let i = 0; i < count; i++) {
-        const ang = (i / count) * Math.PI * 2 + 0.4;
         const m = new THREE.Mesh(rayGeo, rayMat);
-        m.position.set(
-          center.x + Math.cos(ang) * spread,
-          center.y + height * 0.42,
-          center.z + Math.sin(ang) * spread
-        );
-        m.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.14;
-        m.rotation.x = 0.08;
+        m.position.set(center.x + (i - 0.5) * 6.5, center.y + 14.5, center.z - 2.0);
+        m.rotation.z = -0.22;
+        m.rotation.x = 0.1;
         this.scene.add(m);
       }
     };
 
-    // =========================================================================
-    // CONTINUOUS REAL-TIME REFLECTIVE SEA (Sanctuaries I–III: z = +40 to -165)
-    // =========================================================================
-    const mainReflector = new Reflector(new THREE.PlaneGeometry(110, 220), {
-      clipBias: 0.003,
-      textureWidth: Math.floor(window.innerWidth * 0.55),
-      textureHeight: Math.floor(window.innerHeight * 0.55),
-      color: 0x26293d
-    });
-    mainReflector.rotation.x = -Math.PI / 2;
-    mainReflector.position.set(0, 0.0, -62);
-    this.scene.add(mainReflector);
+    // SANCTUARY I — APOLLO & THE THOLOS OF DELPHI
+    const s1 = new THREE.Group();
+    const cliff1 = buildCliffIsland(15.5, 24.0, 7.2, 1.1, this.mats.basalt);
+    cliff1.position.y = 0.6;
+    s1.add(cliff1);
 
-    const waterOverlay = new THREE.Mesh(
-      new THREE.PlaneGeometry(110, 220, 48, 96),
-      new THREE.ShaderMaterial({
-        vertexShader: WATER_CAUSTICS_VERT,
-        fragmentShader: WATER_CAUSTICS_FRAG,
-        uniforms: this.U,
-        transparent: true,
-        depthWrite: false
-      })
-    );
-    waterOverlay.rotation.x = -Math.PI / 2;
-    waterOverlay.position.set(0, 0.08, -62);
-    this.scene.add(waterOverlay);
+    const stylobate1 = new THREE.Mesh(stylobateGeo, this.mats.stone);
+    stylobate1.position.y = 4.2;
+    stylobate1.scale.set(1.55, 1.25, 1.55);
+    stylobate1.castShadow = true;
+    stylobate1.receiveShadow = true;
+    s1.add(stylobate1);
 
-    // =========================================================================
-    // ARIADNE'S GOLDEN THREAD — Twin Flowing 3D Energy Ribbons Along Spline
-    // =========================================================================
-    const ribbonMat = new THREE.ShaderMaterial({
-      vertexShader: RIBBON_VERT,
-      fragmentShader: RIBBON_FRAG,
-      uniforms: this.U,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
-    });
-    [-1, 1].forEach((side) => {
-      const pts = this.flightCurve.getPoints(80).map((p, idx) => {
-        const wave = Math.sin(idx * 0.45) * 1.4;
-        return new THREE.Vector3(p.x + side * (5.2 + wave), Math.max(0.7, p.y - 2.6 + Math.cos(idx * 0.35) * 0.8), p.z);
-      });
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.065, 6, false), ribbonMat);
-      this.scene.add(tube);
-    });
-
-    // =========================================================================
-    // SANCTUARY I — HELIOS & THE THOLOS OF DELPHI (z ≈ 0)
-    // =========================================================================
-    const tholos = new THREE.Group();
-    tholos.position.set(0, 0, -2);
-    // Stepped circular marble stylobate
-    for (let step = 0; step < 3; step++) {
-      const cyl = new THREE.Mesh(
-        withCurv(new THREE.CylinderGeometry(12.2 + step * 0.8, 12.6 + step * 0.8, 0.32, 48), 0.65),
-        marbleMat
-      );
-      cyl.position.y = 0.16 + (2 - step) * 0.32;
-      tholos.add(cyl);
-    }
-    // 12 fluted Rust Doric columns ringing the Tholos
+    const colScale1 = 1.28;
+    const colBaseY1 = 4.95;
     for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2 + 0.25;
-      // Keep direct front entry gap clear for dramatic camera entry
-      if (Math.cos(a) > 0.88) continue;
-      const col = new THREE.Mesh(colGeo, marbleMat);
-      col.position.set(Math.sin(a) * 10.6, 0.85, Math.cos(a) * 10.6);
-      col.scale.set(1.12, 1.68, 1.12);
-      tholos.add(col);
+      const a = (i / 12) * Math.PI * 2 + 0.26;
+      if (Math.cos(a) > 0.86) continue;
+      const col = new THREE.Mesh(colGeo, this.mats.marble);
+      col.position.set(Math.sin(a) * 10.2, colBaseY1, Math.cos(a) * 10.2);
+      col.scale.setScalar(colScale1);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      s1.add(col);
     }
-    // Gilded entablature crown ring
-    const entablature = new THREE.Mesh(withCurv(new THREE.TorusGeometry(10.6, 0.36, 14, 72), 0.92), goldMat);
-    entablature.rotation.x = Math.PI / 2;
-    entablature.position.y = 9.75;
-    tholos.add(entablature);
 
-    // Live Rust Verlet Woven Silk Sanctuary Banners inside Helios Tholos!
+    const entab1 = buildCircularEntablature(10.2, this.mats.marble, this.mats.stone, this.mats.bronze);
+    entab1.position.y = colBaseY1 + 5.48 * colScale1;
+    s1.add(entab1);
+
     const clothPosLen = this.rust.exports.cloth_pos_len();
     this.clothPosArr = new Float32Array(clothPosLen);
     this.clothNormArr = new Float32Array(clothPosLen);
@@ -430,244 +428,280 @@ export class PantheonScene {
     this.clothGeo.setAttribute('normal', new THREE.BufferAttribute(this.clothNormArr, 3));
     this.clothGeo.setAttribute('uv', new THREE.BufferAttribute(this.rust.getClothUvs(), 2));
     this.clothGeo.setIndex(new THREE.BufferAttribute(this.rust.getClothIndices(), 1));
-    const clothMesh = new THREE.Mesh(
-      this.clothGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xd96b27,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.82
-      })
-    );
-    clothMesh.scale.set(1.55, 1.45, 1.55);
-    clothMesh.position.y = 0.8;
-    tholos.add(clothMesh);
+    const clothMesh = new THREE.Mesh(this.clothGeo, this.mats.silk);
+    clothMesh.scale.set(1.52, 1.38, 1.52);
+    clothMesh.position.y = 4.5;
+    clothMesh.castShadow = true;
+    s1.add(clothMesh);
 
-    // Blazing 3D Volumetric Solar Corona suspended in the heart of Helios
-    this.solarGroup.position.set(0, 6.2, -3.5);
-    const sunSphere = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1.75, 5),
-      new THREE.ShaderMaterial({
-        vertexShader: SOLAR_CORONA_VERT,
-        fragmentShader: SOLAR_CORONA_FRAG,
-        uniforms: { uTime: this.U.uTime, uAwaken: this.U.uAwaken }
-      })
-    );
-    this.solarGroup.add(sunSphere);
-    [2.55, 3.25, 4.05].forEach((rad, k) => {
-      const r = new THREE.Mesh(withCurv(new THREE.TorusGeometry(rad, 0.045, 12, 84), 0.95), goldMat);
-      r.rotation.x = k * 0.6;
-      this.solarGroup.add(r);
-      this.solarRings.push(r);
+    const ped1 = buildStatuePedestal(2.6, 1.6, this.mats.marble, this.mats.stone, this.mats.bronze);
+    ped1.position.set(0, 4.95, -0.5);
+    s1.add(ped1);
+    placeMuseumStatue('./assets/models/apollo.glb', s1, new THREE.Vector3(0, 6.55, -0.5), 5.3, 0.0, this.mats.statueMarble);
+
+    addBrazier(s1, new THREE.Vector3(-4.2, 4.95, 4.6), 0.92, true);
+    addBrazier(s1, new THREE.Vector3(4.2, 4.95, 4.6), 0.92, true);
+    [-6.2, 6.2].forEach((x) => {
+      const amp = new THREE.Mesh(amphoraGeo, this.mats.bronze);
+      amp.position.set(x, 4.95, 2.2);
+      amp.scale.setScalar(1.15);
+      amp.castShadow = true;
+      s1.add(amp);
     });
-    tholos.add(this.solarGroup);
-    this.scene.add(tholos);
+    this.scene.add(s1);
+    addSunShafts(new THREE.Vector3(0, 4.5, 0), '#f6b951', 2);
 
-    this.scene.add(createMonolith(0, new THREE.Vector3(0, 5.4, -15.5), 1.05));
-    addGodRays(new THREE.Vector3(0, 0, -4), 4, 7.5, '#F6B951', 36);
+    // SANCTUARY II — POSEIDON & THE SUNKEN TEMPLE OF SOUNION
+    const s2 = new THREE.Group();
+    s2.position.set(0, 0, -62);
 
-    // =========================================================================
-    // SANCTUARY II — POSEIDON & THE ABYSSAL SANCTUARY (z ≈ -62)
-    // =========================================================================
-    const poseidonGroup = new THREE.Group();
-    poseidonGroup.position.set(0, 0, -62);
-    for (let i = 0; i < 10; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const col = new THREE.Mesh(colGeo, darkStoneMat);
-      col.position.set(side * (9.2 + (i % 3) * 2.2), -0.6, (i - 5) * 4.6);
-      col.scale.set(1.25, 1.85 + (i % 3) * 0.28, 1.25);
-      // Dramatic sunken architectural tilt
-      col.rotation.z = side * (0.06 + (i % 3) * 0.05);
-      col.rotation.x = ((i % 2) - 0.5) * 0.08;
-      poseidonGroup.add(col);
+    const terrace2 = new THREE.Mesh(new THREE.BoxGeometry(22, 1.4, 18), this.mats.stone);
+    terrace2.position.set(0, -0.42, -2);
+    terrace2.receiveShadow = true;
+    s2.add(terrace2);
+
+    [-16, 16].forEach((rx, k) => {
+      const rock = buildCliffIsland(4.5, 9.5, 5.2, 3.2 + k * 2.1, this.mats.basalt);
+      rock.position.set(rx, -0.6, k === 0 ? 4 : -6);
+      s2.add(rock);
+    });
+
+    const colScale2 = 1.32;
+    for (let i = 0; i < 6; i++) {
+      const x = -8.2 + i * 3.28;
+      const col = new THREE.Mesh(colGeo, this.mats.marble);
+      col.position.set(x, 0.25, -7.2);
+      col.scale.setScalar(colScale2);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      s2.add(col);
     }
-    // 3 Colossal Rotating Bronze Trident Portal Rings you fly straight through!
-    [-12, 0, 12].forEach((zOff, idx) => {
-      const ring = new THREE.Mesh(
-        withCurv(new THREE.TorusGeometry(8.4 - idx * 0.6, 0.14, 14, 84), 0.92),
-        goldMat
-      );
-      ring.position.set(0, 5.2, zOff);
-      poseidonGroup.add(ring);
-      this.tridentRings.push(ring);
+    const portico2 = buildPedimentedPortico(19.2, 2.6, this.mats.marble, this.mats.stone, this.mats.bronze);
+    portico2.position.set(0, 0.25 + 5.48 * colScale2, -7.2);
+    s2.add(portico2);
+
+    [
+      { x: -7.5, z: 5.5, ry: 0.6 },
+      { x: 8.2, z: 3.8, ry: -0.9 }
+    ].forEach((d) => {
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 2.6, 20), this.mats.stone);
+      drum.position.set(d.x, 0.35, d.z);
+      drum.rotation.set(Math.PI * 0.46, d.ry, 0.15);
+      drum.castShadow = true;
+      drum.receiveShadow = true;
+      s2.add(drum);
     });
-    this.scene.add(poseidonGroup);
 
-    this.scene.add(createMonolith(1, new THREE.Vector3(-4.2, 5.2, -77), 1.1));
-    addGodRays(new THREE.Vector3(0, 0, -62), 5, 8.5, '#2EE6D6', 38);
+    const ped2 = buildStatuePedestal(3.0, 1.5, this.mats.stone, this.mats.basalt, this.mats.bronze);
+    ped2.position.set(0, 0.25, 0.5);
+    s2.add(ped2);
+    placeMuseumStatue('./assets/models/poseidon.glb', s2, new THREE.Vector3(0, 1.75, 0.5), 6.0, 0.18, this.mats.bronze);
 
-    // =========================================================================
-    // SANCTUARY III — HEPHAESTUS & THE COLOSSAL ANTIKYTHERA FORGE (z ≈ -124)
-    // =========================================================================
-    // Boiling volcanic magma rift glowing right beneath the gears
-    const magmaPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(34, 34, 40, 40),
+    addBrazier(s2, new THREE.Vector3(-5.2, 0.28, 3.8), 0.95, true);
+    addBrazier(s2, new THREE.Vector3(5.2, 0.28, 3.8), 0.95, false);
+    this.scene.add(s2);
+    addSunShafts(new THREE.Vector3(0, 1.0, -62), '#68e8e0', 2);
+
+    // SANCTUARY III — HEPHAESTUS & THE ANTIKYTHERA CALDERA FORGE
+    const s3 = new THREE.Group();
+    s3.position.set(0, 0, -124);
+
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.5;
+      if (Math.cos(a) > 0.7) continue;
+      const crag = buildCliffIsland(5.5, 11.0, 11.5 + (i % 2) * 3.5, 7.0 + i * 1.9, this.mats.basalt);
+      crag.position.set(Math.sin(a) * 18.5, 3.2, Math.cos(a) * 18.5);
+      s3.add(crag);
+    }
+
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(15.5, 2.2, 17.0), this.mats.basalt);
+    bridge.position.set(0, 1.3, 0);
+    bridge.receiveShadow = true;
+    bridge.castShadow = true;
+    s3.add(bridge);
+
+    const magma = new THREE.Mesh(
+      new THREE.PlaneGeometry(34, 34, 36, 36),
       new THREE.ShaderMaterial({
         vertexShader: MAGMA_RIFT_VERT,
         fragmentShader: MAGMA_RIFT_FRAG,
-        uniforms: { uTime: this.U.uTime, uAwaken: this.U.uAwaken },
+        uniforms: this.U,
         transparent: true,
         depthWrite: false
       })
     );
-    magmaPlane.rotation.x = -Math.PI / 2;
-    magmaPlane.position.set(0, 0.16, -124);
-    this.scene.add(magmaPlane);
+    magma.rotation.x = -Math.PI / 2;
+    magma.position.set(0, 0.35, 0);
+    s3.add(magma);
 
-    // Colossal 16-meter Rust-Driven Antikythera Celestial Mechanism!
-    this.antikytheraGroup.position.set(0, 6.2, -124);
+    const magmaLight = new THREE.PointLight(0xff5a18, 42, 36, 1.5);
+    magmaLight.position.set(0, 3.5, 0);
+    s3.add(magmaLight);
+    this.brazierLights.push({ light: magmaLight, baseInt: 42, phase: 2.3 });
+
+    const cradleBase = buildStatuePedestal(4.2, 1.8, this.mats.basalt, this.mats.stone, this.mats.bronze);
+    cradleBase.position.set(-2.2, 2.4, -2.5);
+    s3.add(cradleBase);
+
+    [-2.4, 2.4].forEach((ox) => {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.42, 5.2, 0.55), this.mats.bronze);
+      pier.position.set(-2.2 + ox, 6.2, -2.5);
+      pier.castShadow = true;
+      s3.add(pier);
+    });
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 5.4, 16), this.mats.bronze);
+    axle.rotation.z = Math.PI / 2;
+    axle.position.set(-2.2, 7.2, -2.5);
+    s3.add(axle);
+
+    this.antikytheraGroup.position.set(-2.2, 7.2, -2.5);
     const gearOffsets: [number, number, number][] = [
       [0, 0, 0],
-      [4.2, 1.3, 1.4],
-      [0, 0, -1.6],
-      [-3.4, 2.2, 1.8],
-      [2.1, -2.6, 1.2],
-      [-2.5, -2.4, -1.1]
+      [2.15, 0.65, 0.42],
+      [0, 0, -0.52],
+      [-1.75, 1.1, 0.58],
+      [1.1, -1.35, 0.48],
+      [-1.25, -1.2, -0.45]
     ];
     this.gearMeshes = [7, 8, 9, 10, 11, 12].map((id, idx) => {
-      const m = new THREE.Mesh(this.rust.buildGeometry(id), goldMat);
+      const m = new THREE.Mesh(this.rust.buildGeometry(id), this.mats.bronze);
       m.position.set(...gearOffsets[idx]);
-      m.scale.setScalar(3.15);
+      m.scale.setScalar(1.75);
       m.rotation.x = Math.PI / 2;
+      m.castShadow = true;
+      m.receiveShadow = true;
       this.antikytheraGroup.add(m);
       return m;
     });
-    this.armRings = [7.4, 8.6, 9.8, 11.0].map((rad, k) => {
-      const r = new THREE.Mesh(withCurv(new THREE.TorusGeometry(rad, 0.11, 14, 96), 0.94), goldMat);
-      r.rotation.x = k * 0.55;
-      this.antikytheraGroup.add(r);
-      return r;
-    });
-    this.scene.add(this.antikytheraGroup);
+    s3.add(this.antikytheraGroup);
 
-    this.scene.add(createMonolith(2, new THREE.Vector3(3.8, 6.2, -138), 1.12));
-    addGodRays(new THREE.Vector3(0, 0, -124), 4, 9.0, '#FF6B2B', 38);
+    const ped3 = buildStatuePedestal(2.5, 1.5, this.mats.basalt, this.mats.stone, this.mats.bronze);
+    ped3.position.set(4.5, 2.4, 1.2);
+    s3.add(ped3);
+    placeMuseumStatue('./assets/models/heracles.glb', s3, new THREE.Vector3(4.5, 3.9, 1.2), 5.4, -0.35, this.mats.bronze);
 
-    // =========================================================================
-    // SANCTUARY IV — NIKE & THE CLOUDS OF OLYMPUS (z ≈ -186, y ≈ +14)
-    // =========================================================================
-    const olympusGroup = new THREE.Group();
-    olympusGroup.position.set(0, 12.5, -186);
+    addBrazier(s3, new THREE.Vector3(-5.8, 2.4, 5.2), 1.0, true);
+    addBrazier(s3, new THREE.Vector3(5.8, 2.4, 5.2), 1.0, false);
+    this.scene.add(s3);
 
-    // 56 layered volumetric drifting rose-gold & amethyst Olympian clouds
-    const cloudGeo = new THREE.PlaneGeometry(18, 11);
-    for (let i = 0; i < 56; i++) {
+    // SANCTUARY IV — APHRODITE, NIKE & THE PROPYLAEA OF OLYMPUS
+    const s4 = new THREE.Group();
+    s4.position.set(0, 0, -186);
+
+    const cliff4 = buildCliffIsland(13.5, 24.0, 16.5, 11.4, this.mats.stone);
+    cliff4.position.y = 5.25;
+    s4.add(cliff4);
+
+    const cloudGeo = new THREE.PlaneGeometry(20, 12);
+    for (let i = 0; i < 42; i++) {
       const mat = new THREE.ShaderMaterial({
         vertexShader: CLOUD_VERT,
         fragmentShader: CLOUD_FRAG,
         uniforms: {
           uTime: this.U.uTime,
           uAwaken: this.U.uAwaken,
-          uColorA: { value: new THREE.Color(i % 2 === 0 ? '#FFB87A' : '#F29BFF') },
-          uColorB: { value: new THREE.Color('#3B1B54') },
-          uSeed: { value: i * 1.73 }
+          uColorA: { value: new THREE.Color(i % 2 === 0 ? '#ffcca4' : '#e6a8f5') },
+          uColorB: { value: new THREE.Color('#3f234c') },
+          uSeed: { value: i * 1.91 }
         },
         transparent: true,
         depthWrite: false
       });
       const m = new THREE.Mesh(cloudGeo, mat);
-      const bx = (Math.random() - 0.5) * 68;
-      const by = -7.5 + Math.random() * 14.0;
-      const bz = (Math.random() - 0.5) * 58;
-      m.position.set(bx, by, bz);
-      const sc = 0.7 + Math.random() * 1.35;
-      m.scale.set(sc, sc * 0.75, 1);
-      olympusGroup.add(m);
-      this.cloudSprites.push({ mesh: m, baseX: bx, speed: 0.4 + Math.random() * 0.8, phase: Math.random() * 6.28 });
+      const ang = (i / 42) * Math.PI * 2;
+      const rad = 16 + (i % 4) * 9.5;
+      const bx = Math.cos(ang) * rad;
+      m.position.set(bx, 7.0 + (i % 5) * 1.9, Math.sin(ang) * rad);
+      const sc = 0.8 + (i % 3) * 0.45;
+      m.scale.set(sc, sc * 0.72, 1);
+      s4.add(m);
+      this.cloudSprites.push({ mesh: m, baseX: bx, speed: 0.35 + (i % 4) * 0.18, phase: i * 0.7 });
     }
 
-    // Colossal Flapping Parian Marble Wings of Nike (Rust geometry, 4.2x scale!)
-    const wingR = new THREE.Mesh(wingGeo, marbleMat);
-    const wingL = new THREE.Mesh(wingGeo, marbleMat);
-    wingR.scale.setScalar(4.2);
-    wingL.scale.set(-4.2, 4.2, 4.2);
-    wingR.position.set(4.6, 0.5, -4.5);
-    wingL.position.set(-4.6, 0.5, -4.5);
-    olympusGroup.add(wingR, wingL);
+    const colScale4 = 1.28;
+    [-6.6, -2.2, 2.2, 6.6].forEach((x) => {
+      const col = new THREE.Mesh(colGeo, this.mats.marble);
+      col.position.set(x, 13.5, -6.4);
+      col.scale.setScalar(colScale4);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      s4.add(col);
+    });
+    const portico4 = buildPedimentedPortico(15.6, 2.5, this.mats.marble, this.mats.stone, this.mats.bronze);
+    portico4.position.set(0, 13.5 + 5.48 * colScale4, -6.4);
+    s4.add(portico4);
+
+    const prow = buildStatuePedestal(2.8, 1.7, this.mats.marble, this.mats.stone, this.mats.bronze);
+    prow.position.set(0, 13.5, 0.4);
+    s4.add(prow);
+    placeMuseumStatue('./assets/models/aphrodite.glb', s4, new THREE.Vector3(0, 15.2, 0.4), 5.4, 0.08, this.mats.statueMarble);
+
+    const wingR = new THREE.Mesh(wingGeo, this.mats.statueMarble);
+    const wingL = new THREE.Mesh(wingGeo, this.mats.statueMarble);
+    wingR.scale.setScalar(1.85);
+    wingL.scale.set(-1.85, 1.85, 1.85);
+    wingR.position.set(1.25, 17.6, -0.6);
+    wingL.position.set(-1.25, 17.6, -0.6);
+    wingR.castShadow = true;
+    wingL.castShadow = true;
+    s4.add(wingR, wingL);
     this.wingPair = [wingR, wingL];
 
-    // Triumphal Olympian Arch Framing the Sky
-    [-8.5, 8.5].forEach((x) => {
-      const col = new THREE.Mesh(colGeo, marbleMat);
-      col.position.set(x, -4.8, -5.0);
-      col.scale.set(1.3, 2.0, 1.3);
-      olympusGroup.add(col);
-    });
-    const archRing = new THREE.Mesh(withCurv(new THREE.TorusGeometry(8.5, 0.22, 14, 72, Math.PI), 0.94), goldMat);
-    archRing.position.set(0, 6.2, -5.0);
-    olympusGroup.add(archRing);
+    addBrazier(s4, new THREE.Vector3(-4.4, 13.5, 3.8), 0.9, true);
+    addBrazier(s4, new THREE.Vector3(4.4, 13.5, 3.8), 0.9, false);
+    this.scene.add(s4);
+    addSunShafts(new THREE.Vector3(0, 14.0, -186), '#f8c8e8', 2);
 
-    this.scene.add(olympusGroup);
-    this.scene.add(createMonolith(3, new THREE.Vector3(0, 15.2, -200), 1.15));
-    addGodRays(new THREE.Vector3(0, 9.0, -186), 4, 8.0, '#F29BFF', 34);
+    // SANCTUARY V — PERSEPHONE & THE ASTRAL AMPHITHEATER OF ELYSIUM
+    const s5 = new THREE.Group();
+    s5.position.set(0, 0, -248);
 
-    // =========================================================================
-    // SANCTUARY V — PERSEPHONE & THE ELYSIAN STYX (z ≈ -248, y ≈ +11)
-    // =========================================================================
-    const elysiumGroup = new THREE.Group();
-    elysiumGroup.position.set(0, 8.2, -248);
+    const cliff5 = buildCliffIsland(14.5, 22.0, 12.5, 19.2, this.mats.basalt);
+    cliff5.position.y = 3.25;
+    s5.add(cliff5);
 
-    // Suspended Celestial Obsidian Mirror Pool
-    const styxReflector = new Reflector(new THREE.CircleGeometry(28, 64), {
-      clipBias: 0.003,
-      textureWidth: Math.floor(window.innerWidth * 0.5),
-      textureHeight: Math.floor(window.innerHeight * 0.5),
-      color: 0x1d1633
-    });
-    styxReflector.rotation.x = -Math.PI / 2;
-    elysiumGroup.add(styxReflector);
+    const stylo5 = new THREE.Mesh(stylobateGeo, this.mats.basalt);
+    stylo5.position.y = 9.5;
+    stylo5.scale.set(1.5, 1.15, 1.5);
+    stylo5.receiveShadow = true;
+    s5.add(stylo5);
 
-    // 24 Floating Luminous Ruby-Gold Styx Lanterns
-    const lanternGeo = new THREE.OctahedronGeometry(0.32, 1);
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      const rad = 10.5 + (i % 3) * 4.2;
-      const lantern = new THREE.Mesh(
-        lanternGeo,
-        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xff4c7c : 0xf6b951 })
-      );
-      const by = 1.4 + (i % 4) * 1.45;
-      lantern.position.set(Math.cos(a) * rad, by, Math.sin(a) * rad);
-      elysiumGroup.add(lantern);
-      this.styxLanterns.push({ mesh: lantern, baseY: by, phase: i * 0.72 });
+    const colScale5 = 1.24;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.4;
+      if (Math.cos(a) > 0.78) continue;
+      const col = new THREE.Mesh(colGeo, this.mats.marble);
+      col.position.set(Math.sin(a) * 9.8, 10.2, Math.cos(a) * 9.8);
+      col.scale.setScalar(colScale5);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      s5.add(col);
     }
+    const entab5 = buildCircularEntablature(9.8, this.mats.marble, this.mats.basalt, this.mats.bronze);
+    entab5.position.y = 10.2 + 5.48 * colScale5;
+    s5.add(entab5);
 
-    // Colossal Hipparchan Celestial Armillary Sphere
-    [8.2, 9.6, 11.2].forEach((rad, k) => {
-      const ring = new THREE.Mesh(withCurv(new THREE.TorusGeometry(rad, 0.075, 12, 96), 0.96), goldMat);
-      ring.position.set(0, 5.2, -2.0);
-      ring.rotation.x = k * 0.7;
-      ring.rotation.y = k * 0.5;
-      elysiumGroup.add(ring);
-      this.elysiumRings.push(ring);
-    });
-    this.scene.add(elysiumGroup);
-
-    this.scene.add(createMonolith(4, new THREE.Vector3(0, 13.4, -261), 1.18));
-    addGodRays(new THREE.Vector3(0, 8.2, -248), 5, 9.5, '#9B7BFF', 36);
-
-    // =========================================================================
-    // FLOATING GILDED SHARDS SCATTERED ALONG THE ENTIRE 260M ODYSSEY
-    // =========================================================================
-    const shardGeo = withCurv(new THREE.OctahedronGeometry(0.16, 0), 0.95);
-    for (let i = 0; i < 160; i++) {
-      const t = Math.random();
-      const pt = this.flightCurve.getPoint(t);
-      const base = new THREE.Vector3(
-        pt.x + (Math.random() - 0.5) * 28,
-        pt.y + (Math.random() - 0.5) * 14,
-        pt.z + (Math.random() - 0.5) * 16
-      );
-      const mesh = new THREE.Mesh(shardGeo, goldMat);
-      mesh.position.copy(base);
-      mesh.scale.set(0.7 + Math.random(), 1.6 + Math.random() * 1.4, 0.45);
-      this.scene.add(mesh);
-      this.floatingShards.push({ mesh, base, speed: 0.4 + Math.random() * 1.2, phase: Math.random() * 6.28 });
+    this.elysiumMeridian = new THREE.Group();
+    this.elysiumMeridian.position.set(0, 10.2 + 5.48 * colScale5 + 1.4, 0);
+    for (let k = 0; k < 4; k++) {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.08, 10, 64, Math.PI), this.mats.bronze);
+      arch.rotation.y = (k / 4) * Math.PI;
+      this.elysiumMeridian.add(arch);
     }
+    s5.add(this.elysiumMeridian);
 
-    // =========================================================================
-    // 3,200 RUST CURL-NOISE PARTICLES (FOLLOW CAMERA THROUGH THE ENTIRE WORLD)
-    // =========================================================================
+    const ped5 = buildStatuePedestal(2.5, 1.6, this.mats.marble, this.mats.basalt, this.mats.bronze);
+    ped5.position.set(0, 10.2, -0.4);
+    s5.add(ped5);
+    placeMuseumStatue('./assets/models/persephone.glb', s5, new THREE.Vector3(0, 11.8, -0.4), 5.1, 0.0, this.mats.statueMarble);
+
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.78;
+      addBrazier(s5, new THREE.Vector3(Math.sin(a) * 6.4, 10.2, Math.cos(a) * 6.4), 0.88, i < 2);
+    }
+    this.scene.add(s5);
+
+    // 3,200 RUST CURL-NOISE ATMOSPHERIC DUST MOTES & EMBER PARTICLES
     const pCount = this.rust.exports.particle_count();
     this.pPosArr = new Float32Array(pCount * 3);
     const pAttrArr = this.rust.getParticleAttributes();
@@ -726,8 +760,8 @@ export class PantheonScene {
       if (this.dragging) {
         const dx = e.clientX - this.lastX;
         const dy = e.clientY - this.lastY;
-        this.targetOrbitYaw -= dx * 0.0055;
-        this.targetOrbitPitch = Math.max(-0.48, Math.min(0.62, this.targetOrbitPitch + dy * 0.0042));
+        this.targetOrbitYaw -= dx * 0.0052;
+        this.targetOrbitPitch = Math.max(-0.35, Math.min(0.55, this.targetOrbitPitch + dy * 0.0038));
         this.lastX = e.clientX;
         this.lastY = e.clientY;
       }
@@ -740,17 +774,14 @@ export class PantheonScene {
     window.addEventListener(
       'wheel',
       (e) => {
-        // Continuous silky 3D spline flight — zero PowerPoint snapping!
         this.autoFly = false;
-        this.targetProgress = Math.max(0.0, Math.min(0.995, this.targetProgress + e.deltaY * 0.00024));
-        // Gently recenter free-orbit when flying forward
+        this.targetProgress = Math.max(0.0, Math.min(0.995, this.targetProgress + e.deltaY * 0.00022));
         this.targetOrbitYaw *= 0.92;
         this.targetOrbitPitch *= 0.92;
       },
       { passive: true }
     );
 
-    // Touch swipe flight support
     let touchY = 0;
     canvas.addEventListener(
       'touchstart',
@@ -766,7 +797,7 @@ export class PantheonScene {
           const dy = touchY - e.touches[0].clientY;
           touchY = e.touches[0].clientY;
           this.autoFly = false;
-          this.targetProgress = Math.max(0.0, Math.min(0.995, this.targetProgress + dy * 0.00085));
+          this.targetProgress = Math.max(0.0, Math.min(0.995, this.targetProgress + dy * 0.0008));
         }
       },
       { passive: true }
@@ -787,37 +818,23 @@ export class PantheonScene {
     });
   }
 
-  private blendRealmColor(
-    target: THREE.Color,
-    idxA: number,
-    idxB: number,
-    frac: number,
-    prop: 'primary' | 'secondary' | 'skyTop' | 'skyMid' | 'skyLow' | 'partA' | 'partB'
-  ): void {
-    this.tmpColA.setRGB(...REALMS[idxA][prop]);
-    this.tmpColB.setRGB(...REALMS[idxB][prop]);
-    target.copy(this.tmpColA).lerp(this.tmpColB, frac);
-  }
-
   private animate = (now: number): void => {
     requestAnimationFrame(this.animate);
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
     const t = now * 0.001;
 
-    // Gentle Cinema Auto-Flight drift when enabled & entered
     if (this.hasEntered && this.autoFly && !this.dragging) {
-      this.targetProgress += dt * (0.011 + this.awakenVal * 0.022);
+      this.targetProgress += dt * (0.009 + this.awakenVal * 0.018);
       if (this.targetProgress > 0.992) this.targetProgress = 0.02;
     }
 
-    // Silky inertia-damped flight progress
-    const dampFlight = 1.0 - Math.exp(-3.2 * dt);
+    const dampFlight = 1.0 - Math.exp(-3.0 * dt);
     this.prevProgress = this.progress;
     this.progress += (this.targetProgress - this.progress) * dampFlight;
     const flightSpeed = Math.abs(this.progress - this.prevProgress) / dt;
 
-    const dampFast = 1.0 - Math.exp(-5.0 * dt);
+    const dampFast = 1.0 - Math.exp(-4.8 * dt);
     this.smoothMX += (this.mouseX - this.smoothMX) * dampFast;
     this.smoothMY += (this.mouseY - this.smoothMY) * dampFast;
     this.orbitYawOffset += (this.targetOrbitYaw - this.orbitYawOffset) * dampFast;
@@ -825,9 +842,8 @@ export class PantheonScene {
 
     this.awakenVal +=
       ((this.awakenHeld ? 1.0 : 0.0) - this.awakenVal) *
-      (1.0 - Math.exp(-(this.awakenHeld ? 4.8 : 2.2) * dt));
+      (1.0 - Math.exp(-(this.awakenHeld ? 4.5 : 2.2) * dt));
 
-    // Continuous realm interpolation (0.0 -> 4.0)
     const realmFloat = Math.max(0, Math.min(4, this.progress * 4.0));
     const idxA = Math.floor(realmFloat);
     const idxB = Math.min(4, idxA + 1);
@@ -839,11 +855,9 @@ export class PantheonScene {
       if (this.hasEntered) this.audio.playChordBurst(nearest);
     }
 
-    // Compute smooth proximity to nearest sanctuary for editorial typography fade
     const distToNode = Math.abs(this.progress - SANCTUARY_T[nearest]);
-    const realmProximity = Math.max(0, Math.min(1, 1.0 - distToNode * 7.2));
+    const realmProximity = Math.max(0, Math.min(1, 1.0 - distToNode * 7.0));
 
-    // Step Rust/WASM physics (Antikythera gears + 3,200 curl-noise particles + 4 Verlet silk banners)
     const r0 = performance.now();
     this.rust.exports.step(
       dt,
@@ -855,7 +869,7 @@ export class PantheonScene {
       0.35,
       14,
       this.awakenHeld ? 1 : 0,
-      1.35 + flightSpeed * 6.0,
+      1.25 + flightSpeed * 5.0,
       0.75,
       0
     );
@@ -870,114 +884,106 @@ export class PantheonScene {
     this.clothGeo.attributes.position.needsUpdate = true;
     this.clothGeo.attributes.normal.needsUpdate = true;
 
-    // Update continuous world colors, fog, bloom & filmic post-FX
+    const mA = MOODS[idxA];
+    const mB = MOODS[idxB];
+    const sunElev = mA.sunElev + (mB.sunElev - mA.sunElev) * frac;
+    const sunAzim = mA.sunAzim + (mB.sunAzim - mA.sunAzim) * frac;
+    const phi = THREE.MathUtils.degToRad(90 - sunElev);
+    const theta = THREE.MathUtils.degToRad(sunAzim);
+    this.sunDir.setFromSphericalCoords(1, phi, theta);
+
+    this.sky.material.uniforms['sunPosition'].value.copy(this.sunDir);
+    this.water.material.uniforms['time'].value += dt * 0.55;
+    this.water.material.uniforms['sunDirection'].value.copy(this.sunDir).normalize();
+
+    this.tmpColA.setHex(mA.fog);
+    this.tmpColB.setHex(mB.fog);
+    this.fog.color.copy(this.tmpColA).lerp(this.tmpColB, frac);
+    this.fog.density = mA.fogDens + (mB.fogDens - mA.fogDens) * frac;
+
+    this.tmpColA.setHex(mA.key);
+    this.tmpColB.setHex(mB.key);
+    this.keyLight.color.copy(this.tmpColA).lerp(this.tmpColB, frac);
+    this.keyLight.intensity = mA.keyInt + (mB.keyInt - mA.keyInt) * frac + this.awakenVal * 1.1;
+
+    this.tmpColA.setHex(mA.hemiSky);
+    this.tmpColB.setHex(mB.hemiSky);
+    this.hemiLight.color.copy(this.tmpColA).lerp(this.tmpColB, frac);
+    this.tmpColA.setHex(mA.hemiGnd);
+    this.tmpColB.setHex(mB.hemiGnd);
+    this.hemiLight.groundColor.copy(this.tmpColA).lerp(this.tmpColB, frac);
+
+    const focusCenter = this.tmpVecA.copy(SANCTUARY_CENTERS[idxA]).lerp(SANCTUARY_CENTERS[idxB], frac);
+    this.keyLight.target.position.copy(focusCenter);
+    this.keyLight.position.copy(focusCenter).addScaledVector(this.sunDir, 44);
+    this.statueRimLight.position.set(focusCenter.x - 3.5, focusCenter.y + 5.5, focusCenter.z - 4.2);
+
+    for (let i = 0; i < this.brazierLights.length; i++) {
+      const b = this.brazierLights[i];
+      const flick = 0.86 + 0.14 * Math.sin(t * 7.2 + b.phase) * Math.cos(t * 11.4 + b.phase);
+      b.light.intensity = b.baseInt * flick * (1.0 + this.awakenVal * 0.8);
+    }
+
     this.U.uTime.value = t;
     this.U.uAwaken.value = this.awakenVal;
-    this.blendRealmColor(this.U.uPrimary.value, idxA, idxB, frac, 'primary');
-    this.blendRealmColor(this.U.uSecondary.value, idxA, idxB, frac, 'secondary');
-    this.blendRealmColor(this.U.uSkyTop.value, idxA, idxB, frac, 'skyTop');
-    this.blendRealmColor(this.U.uSkyMid.value, idxA, idxB, frac, 'skyMid');
-    this.blendRealmColor(this.U.uSkyLow.value, idxA, idxB, frac, 'skyLow');
-    this.U.uFogColor.value.copy(this.U.uSkyMid.value).multiplyScalar(0.55);
-    this.blendRealmColor(this.pUniforms.uColorA.value, idxA, idxB, frac, 'partA');
-    this.blendRealmColor(this.pUniforms.uColorB.value, idxA, idxB, frac, 'partB');
-
-    for (let i = 0; i < this.monolithMouseUniforms.length; i++) {
-      this.monolithMouseUniforms[i].value.set(this.smoothMX, this.smoothMY);
-    }
+    this.tmpColA.setRGB(...REALMS[idxA].partA);
+    this.tmpColB.setRGB(...REALMS[idxB].partA);
+    this.pUniforms.uColorA.value.copy(this.tmpColA).lerp(this.tmpColB, frac);
+    this.tmpColA.setRGB(...REALMS[idxA].partB);
+    this.tmpColB.setRGB(...REALMS[idxB].partB);
+    this.pUniforms.uColorB.value.copy(this.tmpColA).lerp(this.tmpColB, frac);
 
     this.filmicPass.uniforms.uTime.value = t;
     this.filmicPass.uniforms.uAwaken.value = this.awakenVal;
     this.filmicPass.uniforms.uSpeed.value = flightSpeed;
-    this.bloomPass.strength = 0.48 + this.awakenVal * 0.62;
+    this.bloomPass.strength = 0.26 + this.awakenVal * 0.42;
 
-    // Dynamic Cinema FOV Dolly-Zoom on Awaken!
-    const desiredFov = 50 + this.awakenVal * 14 + Math.min(6, flightSpeed * 45);
+    const desiredFov = 38 + this.awakenVal * 10 + Math.min(4, flightSpeed * 32);
     if (Math.abs(this.camera.fov - desiredFov) > 0.05) {
       this.camera.fov += (desiredFov - this.camera.fov) * dampFast;
       this.camera.updateProjectionMatrix();
     }
 
-    // Animate Sanctuary I Solar Corona & Rings
-    this.solarGroup.position.y = 6.2 + Math.sin(t * 1.1) * 0.32;
-    this.solarRings.forEach((r, k) => {
-      r.rotation.y = t * (0.32 + k * 0.14) * (k % 2 === 0 ? 1 : -1);
-      r.rotation.x = Math.sin(t * 0.5 + k) * 0.65;
-    });
-
-    // Animate Sanctuary II Poseidon Trident Rings
-    this.tridentRings.forEach((r, k) => {
-      r.rotation.z = t * (0.28 + k * 0.1) * (k % 2 === 0 ? 1 : -1);
-    });
-
-    // Animate Sanctuary III Colossal Rust Antikythera Mechanism
-    this.antikytheraGroup.rotation.y = Math.sin(t * 0.25) * 0.18;
     for (let g = 0; g < this.gearMeshes.length; g++) {
       this.gearMeshes[g].rotation.y = gears[g];
     }
-    this.armRings[0].rotation.x = gears[6];
-    this.armRings[0].rotation.y = gears[7];
-    this.armRings[1].rotation.z = -gears[6] * 1.25;
-    this.armRings[2].rotation.y = gears[7] * 0.9;
-    this.armRings[3].rotation.x = -gears[7] * 0.65;
-
-    // Animate Sanctuary IV Olympian Clouds & Colossal Beating Marble Wings
-    for (let i = 0; i < this.cloudSprites.length; i++) {
-      const c = this.cloudSprites[i];
-      c.mesh.position.x = c.baseX + Math.sin(t * 0.18 * c.speed + c.phase) * 3.8;
-    }
     if (this.wingPair.length === 2) {
-      const flap = Math.sin(t * 1.45 + this.awakenVal * 3.2) * (0.14 + this.awakenVal * 0.18);
-      this.wingPair[0].rotation.y = -0.32 + flap;
-      this.wingPair[1].rotation.y = 0.32 - flap;
+      const flap = Math.sin(t * 1.2 + this.awakenVal * 2.8) * (0.08 + this.awakenVal * 0.14);
+      this.wingPair[0].rotation.y = -0.28 + flap;
+      this.wingPair[1].rotation.y = 0.28 - flap;
+    }
+    if (this.elysiumMeridian) {
+      this.elysiumMeridian.rotation.y = t * 0.04;
     }
 
-    // Animate Sanctuary V Elysium Styx Lanterns & Hipparchan Rings
-    for (let i = 0; i < this.styxLanterns.length; i++) {
-      const l = this.styxLanterns[i];
-      l.mesh.position.y = l.baseY + Math.sin(t * 1.3 + l.phase) * 0.42;
-      l.mesh.rotation.y = t * 0.9 + l.phase;
-    }
-    this.elysiumRings.forEach((r, k) => {
-      r.rotation.y = t * (0.18 + k * 0.08) * (k % 2 === 0 ? 1 : -1);
-      r.rotation.x = t * 0.11 + k * 0.7;
-    });
-
-    // Animate Floating Golden Shards
-    for (let i = 0; i < this.floatingShards.length; i++) {
-      const s = this.floatingShards[i];
-      s.mesh.position.y = s.base.y + Math.sin(t * s.speed + s.phase) * 0.55;
-      s.mesh.rotation.x = t * 0.7 + s.phase;
-      s.mesh.rotation.y = t * 1.05;
-    }
-
-    // Compute 3D Spline Camera Position + Free-Orbit Offset + Subtle Banking
     this.flightCurve.getPointAt(this.progress, this.tmpVecA);
     this.lookCurve.getPointAt(this.progress, this.tmpVecB);
 
-    // Apply free 360° drag-orbit around the look target
     const offset = this.tmpVecA.clone().sub(this.tmpVecB);
     const radius = offset.length();
     const baseYaw = Math.atan2(offset.x, offset.z);
-    const basePitch = Math.asin(Math.max(-0.95, Math.min(0.95, offset.y / Math.max(0.1, radius))));
-    const finalYaw = baseYaw + this.orbitYawOffset + this.smoothMX * 0.14;
-    const finalPitch = Math.max(-0.45, Math.min(0.75, basePitch + this.orbitPitchOffset - this.smoothMY * 0.08));
+    const basePitch = Math.asin(Math.max(-0.92, Math.min(0.92, offset.y / Math.max(0.1, radius))));
+    const finalYaw = baseYaw + this.orbitYawOffset + this.smoothMX * 0.11;
+    const finalPitch = Math.max(-0.35, Math.min(0.68, basePitch + this.orbitPitchOffset - this.smoothMY * 0.06));
 
     const desiredPos = new THREE.Vector3(
       this.tmpVecB.x + radius * Math.cos(finalPitch) * Math.sin(finalYaw),
-      Math.max(1.2, this.tmpVecB.y + radius * Math.sin(finalPitch) + Math.sin(t * 0.7) * 0.14),
+      Math.max(1.5, this.tmpVecB.y + radius * Math.sin(finalPitch) + Math.sin(t * 0.6) * 0.08),
       this.tmpVecB.z + radius * Math.cos(finalPitch) * Math.cos(finalYaw)
     );
 
-    this.camPos.lerp(desiredPos, 1.0 - Math.exp(-4.5 * dt));
-    this.camTarget.lerp(this.tmpVecB, 1.0 - Math.exp(-5.0 * dt));
+    this.camPos.lerp(desiredPos, 1.0 - Math.exp(-3.6 * dt));
+    this.camTarget.lerp(this.tmpVecB, 1.0 - Math.exp(-2.4 * dt));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
-    // Subtle cinema flight banking
-    this.camera.rotation.z += -this.smoothMX * 0.032;
 
-    // Keep Sky Dome & 3,200 Rust Curl-Noise Particles centered smoothly around the camera!
-    this.skyDome.position.copy(this.camPos);
+    for (let i = 0; i < this.cloudSprites.length; i++) {
+      const c = this.cloudSprites[i];
+      c.mesh.position.x = c.baseX + Math.sin(t * 0.14 * c.speed + c.phase) * 3.2;
+      c.mesh.lookAt(this.camera.position);
+    }
+
+    this.sky.position.copy(this.camPos);
     this.particlePoints.position.set(this.camPos.x, this.camPos.y - 4.0, this.camPos.z - 12.0);
 
     this.audio.update(this.activeRealm, this.awakenVal, this.rust.exports.gear_tooth_ticks());
