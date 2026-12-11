@@ -521,7 +521,7 @@ export const FILMIC_POST_SHADER = {
       vec2 dist = vUv - 0.5;
       float r2 = dot(dist, dist);
       // Dynamic optical chromatic aberration responding to flight speed & Awaken surge
-      float caStrength = 0.007 + uAwaken * 0.022 + min(0.015, uSpeed * 0.08);
+      float caStrength = 0.0012 + uAwaken * 0.009 + min(0.006, uSpeed * 0.03);
       vec2 ca = dist * r2 * caStrength;
 
       vec3 col;
@@ -551,3 +551,35 @@ export const FILMIC_POST_SHADER = {
     }
   `
 };
+
+export const FLAME_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uSeed;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec3 p = position;
+    float sway = sin(uTime * 6.5 + uSeed + p.y * 5.0) * 0.10 * uv.y;
+    p.x += sway;
+    p.z += cos(uTime * 5.2 + uSeed + p.y * 4.0) * 0.08 * uv.y;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`;
+
+export const FLAME_FRAG = /* glsl */ `
+  precision highp float;
+  uniform float uTime;
+  uniform float uSeed;
+  uniform float uAwaken;
+  varying vec2 vUv;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float taper = mix(0.85, 0.12, vUv.y);
+    float d = abs(p.x) / max(0.05, taper);
+    float n = sin(vUv.y * 12.0 - uTime * 9.0 + uSeed) * 0.18;
+    float mask = smoothstep(1.0, 0.15, d + n) * smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+    vec3 col = mix(vec3(1.6, 0.42, 0.06), vec3(2.1, 1.45, 0.48), smoothstep(0.0, 0.7, 1.0 - d));
+    col *= (1.1 + uAwaken * 0.9);
+    gl_FragColor = vec4(col, mask * 0.92);
+  }
+`;

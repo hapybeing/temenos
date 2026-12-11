@@ -58,6 +58,7 @@ export class UIController {
 
   private bindControls(): void {
     const veil = document.getElementById('entry-veil') as HTMLElement;
+    if (new URLSearchParams(window.location.search).has('realm')) veil.classList.add('hidden');
     const enter = (withSound: boolean) => {
       veil.classList.add('hidden');
       this.scene.hasEntered = true;
