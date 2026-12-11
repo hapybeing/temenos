@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ΤΕΜΕΝΟΣ — The Living Pantheon of Ancient Greece</title>
+  <meta name="description" content="An interactive 3D Ancient Greek mythology art experience powered by Three.js WebGL2, UnrealBloom post-processing, 3D depth-parallax living frescoes, procedural Ancient Greek harmoniai Web Audio, and a Rust/WASM physics & Antikythera kinematics engine." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <div class="cinema-vignette"></div>
+  <div class="cursor-ring" id="cursor-ring"></div>
+  <div class="cursor-dot" id="cursor-dot"></div>
+
+  <div class="entry-veil" id="entry-veil">
+    <div class="entry-card">
+      <svg class="meander-mark" viewBox="0 0 120 24" fill="none" aria-hidden="true">
+        <path d="M2 20 H22 V4 H10 V14 H16 V10 M32 20 H52 V4 H40 V14 H46 V10 M62 20 H82 V4 H70 V14 H76 V10 M92 20 H112 V4 H100 V14 H106 V10" stroke="currentColor" stroke-width="1.4"/>
+      </svg>
+      <div class="entry-kicker">Interactive 3D Mythic Odyssey · Rust/WASM · WebGL2</div>
+      <h1 class="entry-h1">ΤΕΜΕΝΟΣ</h1>
+      <div class="entry-sub">The Living Pantheon of Ancient Greece</div>
+      <p class="entry-desc">
+        Five sculpted 3D mythic worlds with depth-parallax relief, UnrealBloom optics,
+        real planar mirror reflections, a Rust-compiled Antikythera astronomical kernel,
+        and generative Ancient Greek <em>harmoniai</em> soundscapes.
+      </p>
+      <div class="entry-actions">
+        <button class="entry-btn primary" id="btn-enter-sound">Enter with Sound</button>
+        <button class="entry-btn ghost" id="btn-enter-silent">Enter Silently</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud">
+    <header class="hud-top">
+      <div class="brand">
+        <div class="brand-row">
+          <span class="brand-title">ΤΕΜΕΝΟΣ</span>
+          <span class="brand-pill" id="rust-pill">RUST/WASM · 60 FPS</span>
+        </div>
+        <div class="brand-sub">Scroll or Click Realms · Hold Space to Awaken · Press P for Pantheon 360°</div>
+      </div>
+      <div class="top-actions">
+        <button class="btn" id="btn-mode">Mode: Odyssey</button>
+        <button class="btn" id="btn-codex">Codex</button>
+        <button class="btn" id="btn-tour">Cinema: Off</button>
+        <button class="btn" id="btn-sound">Sound: Off</button>
+      </div>
+    </header>
+
+    <footer class="hud-bottom">
+      <div class="bottom-row">
+        <div class="placard" id="placard">
+          <div class="placard-kicker" id="placard-kicker">REALM I · ANCIENT LYDIAN HARMONIA</div>
+          <div class="placard-greek" id="placard-greek">ΗΛΙΟΣ · ΜΕΤΡΟΝ ΑΡΙΣΤΟΝ</div>
+          <div class="placard-title" id="placard-title">Helios &amp; The Golden Acropolis</div>
+          <p class="placard-desc" id="placard-desc"></p>
+        </div>
+        <div class="awaken-wrap">
+          <button class="btn-awaken" id="btn-awaken">Hold · Awaken</button>
+        </div>
+      </div>
+
+      <nav class="realm-dock" id="realm-dock" aria-label="Five Mythic Realms"></nav>
+    </footer>
+  </div>
+
+  <aside class="codex-drawer" id="codex-drawer" aria-hidden="true">
+    <div class="codex-head">
+      <span class="codex-tag">Curatorial Codex · Archaeology &amp; Kernel</span>
+      <button class="codex-close" id="btn-codex-close" aria-label="Close Codex">✕</button>
+    </div>
+    <div class="codex-body">
+      <div class="codex-greek" id="codex-greek"></div>
+      <h2 class="codex-title" id="codex-title"></h2>
+      <div class="codex-meta" id="codex-meta"></div>
+      <p class="codex-essay" id="codex-essay"></p>
+
+      <div class="codex-divider"></div>
+      <div class="codex-section-label">Live Rust/WASM Antikythera Kernel</div>
+      <div class="codex-stats">
+        <div class="cstat"><span>SIDEREAL 254/19</span><strong id="st-sidereal">0.00 rad</strong></div>
+        <div class="cstat"><span>HIPPARCHUS ANOMALY</span><strong id="st-anomaly">0.00 rad</strong></div>
+        <div class="cstat"><span>SAROS 223-MO</span><strong id="st-saros">0.00 rad</strong></div>
+        <div class="cstat"><span>RUST STEP TIME</span><strong id="st-ms">0.00 ms</strong></div>
+      </div>
+    </div>
+  </aside>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
